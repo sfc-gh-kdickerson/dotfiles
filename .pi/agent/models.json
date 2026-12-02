@@ -1,0 +1,301 @@
+{
+  "$schema": "https://pi.dev/schemas/models.schema.json",
+  "providers": {
+    "snowflake-claude": {
+      "name": "Snowflake AI Gateway (Claude)",
+      "baseUrl": "https://snowhouse.snowflakecomputing.com/api/v2/aigateways/SNOWFLAKE",
+      "api": "anthropic-messages",
+      "apiKey": "!$HOME/.local/bin/sf-ai-token",
+      "authHeader": true,
+      "headers": {
+        "X-SNOWFLAKE-APPLICATION": "pi",
+        "sf-ml-client-app": "es-ai-devex-capacity"
+      },
+      "models": [
+        {
+          "id": "claude-opus-5",
+          "name": "Claude Opus 5",
+          "reasoning": true,
+          "input": [
+            "text",
+            "image"
+          ],
+          "contextWindow": 1000000,
+          "maxTokens": 64000
+        },
+        {
+          "id": "auto",
+          "name": "Auto (gateway router)",
+          "reasoning": false,
+          "input": [
+            "text",
+            "image"
+          ],
+          "contextWindow": 200000,
+          "maxTokens": 64000,
+          "compat": {
+            "forceAdaptiveThinking": false
+          }
+        },
+        {
+          "id": "claude-opus-5-5",
+          "name": "Claude Opus 5.5",
+          "reasoning": true,
+          "input": [
+            "text",
+            "image"
+          ],
+          "contextWindow": 1000000,
+          "maxTokens": 64000
+        },
+        {
+          "id": "claude-sonnet-5-5",
+          "name": "Claude Sonnet 5.5",
+          "reasoning": true,
+          "input": [
+            "text",
+            "image"
+          ],
+          "contextWindow": 1000000,
+          "maxTokens": 64000
+        },
+        {
+          "id": "claude-haiku-5-5",
+          "name": "Claude Haiku 5.5",
+          "reasoning": true,
+          "input": [
+            "text",
+            "image"
+          ],
+          "contextWindow": 200000,
+          "maxTokens": 64000
+        },
+        {
+          "id": "claude-sonnet-5",
+          "name": "Claude Sonnet 5",
+          "reasoning": true,
+          "input": [
+            "text",
+            "image"
+          ],
+          "contextWindow": 1000000,
+          "maxTokens": 64000
+        }
+      ],
+      "compat": {
+        "forceAdaptiveThinking": true
+      }
+    },
+    "snowflake-gpt": {
+      "name": "Snowflake AI Gateway (GPT, Responses)",
+      "baseUrl": "https://snowhouse.snowflakecomputing.com/api/v2/aigateways/SNOWFLAKE/v1",
+      "api": "openai-responses",
+      "apiKey": "!$HOME/.local/bin/sf-ai-token",
+      "headers": {
+        "X-SNOWFLAKE-APPLICATION": "pi",
+        "sf-ml-client-app": "es-ai-devex-capacity"
+      },
+      "models": [
+        {
+          "id": "openai-gpt-6.2-sol",
+          "name": "GPT-6.2 Sol",
+          "reasoning": true,
+          "input": [
+            "text",
+            "image"
+          ],
+          "contextWindow": 400000,
+          "maxTokens": 128000
+        },
+        {
+          "id": "openai-gpt-6.1-terra",
+          "name": "GPT-6.1 Terra",
+          "reasoning": true,
+          "input": [
+            "text",
+            "image"
+          ],
+          "contextWindow": 272000,
+          "maxTokens": 128000
+        },
+        {
+          "id": "openai-gpt-6-luna",
+          "name": "GPT-6 Luna",
+          "reasoning": true,
+          "input": [
+            "text",
+            "image"
+          ],
+          "contextWindow": 272000,
+          "maxTokens": 128000
+        }
+      ]
+    },
+    "snowflake-gpt-sub": {
+      "name": "Snowflake AI Gateway (GPT, Responses, subagents)",
+      "baseUrl": "https://snowhouse.snowflakecomputing.com/api/v2/aigateways/SNOWFLAKE/v1",
+      "api": "openai-responses",
+      "apiKey": "!$HOME/.local/bin/sf-ai-token",
+      "headers": {
+        "X-SNOWFLAKE-APPLICATION": "pi",
+        "sf-ml-client-app": "es-ai-devex-capacity"
+      },
+      "models": [
+        {
+          "id": "openai-gpt-6.2-sol",
+          "name": "GPT-6.2 Sol (272K)",
+          "reasoning": true,
+          "input": [
+            "text",
+            "image"
+          ],
+          "contextWindow": 272000,
+          "maxTokens": 128000
+        }
+      ]
+    },
+    "snowflake-chat": {
+      "name": "Snowflake AI Gateway (Chat Completions)",
+      "baseUrl": "https://snowhouse.snowflakecomputing.com/api/v2/aigateways/SNOWFLAKE/v1",
+      "api": "openai-completions",
+      "apiKey": "!$HOME/.local/bin/sf-ai-token",
+      "headers": {
+        "X-SNOWFLAKE-APPLICATION": "pi",
+        "sf-ml-client-app": "es-ai-devex-capacity"
+      },
+      "models": [
+        {
+          "id": "glm-5.4",
+          "name": "GLM 5.4",
+          "reasoning": true,
+          "input": [
+            "text"
+          ],
+          "contextWindow": 128000,
+          "maxTokens": 32000,
+          "compat": {
+            "supportsDeveloperRole": false,
+            "supportsStore": false,
+            "supportsReasoningEffort": false
+          }
+        },
+        {
+          "id": "openai-gpt-5.4-mini",
+          "name": "GPT-5.4 mini",
+          "reasoning": true,
+          "input": [
+            "text",
+            "image"
+          ],
+          "contextWindow": 272000,
+          "maxTokens": 128000
+        },
+        {
+          "id": "openai-gpt-5.4-nano",
+          "name": "GPT-5.4 nano",
+          "reasoning": true,
+          "input": [
+            "text",
+            "image"
+          ],
+          "contextWindow": 272000,
+          "maxTokens": 128000
+        },
+        {
+          "id": "deepseek-v4-flash",
+          "name": "DeepSeek V4 Flash",
+          "reasoning": true,
+          "input": [
+            "text"
+          ],
+          "contextWindow": 664576,
+          "maxTokens": 32000,
+          "compat": {
+            "supportsDeveloperRole": false,
+            "supportsStore": false,
+            "supportsReasoningEffort": false
+          }
+        },
+        {
+          "id": "glm-5.3",
+          "name": "GLM 5.3",
+          "reasoning": true,
+          "input": [
+            "text"
+          ],
+          "contextWindow": 934464,
+          "maxTokens": 32000,
+          "compat": {
+            "supportsDeveloperRole": false,
+            "supportsStore": false,
+            "supportsReasoningEffort": false
+          }
+        },
+        {
+          "id": "grok-4.6",
+          "name": "Grok 4.6",
+          "reasoning": true,
+          "input": [
+            "text",
+            "image"
+          ],
+          "contextWindow": 434464,
+          "maxTokens": 32000,
+          "compat": {
+            "supportsDeveloperRole": false,
+            "supportsStore": false,
+            "supportsReasoningEffort": false
+          }
+        },
+        {
+          "id": "grok-4.7",
+          "name": "Grok 4.7",
+          "reasoning": true,
+          "input": [
+            "text",
+            "image"
+          ],
+          "contextWindow": 434464,
+          "maxTokens": 32000,
+          "compat": {
+            "supportsDeveloperRole": false,
+            "supportsStore": false,
+            "supportsReasoningEffort": false
+          }
+        },
+        {
+          "id": "kimi-k3",
+          "name": "Kimi K3",
+          "reasoning": true,
+          "input": [
+            "text",
+            "image"
+          ],
+          "contextWindow": 983040,
+          "maxTokens": 32000,
+          "compat": {
+            "supportsDeveloperRole": false,
+            "supportsStore": false,
+            "supportsReasoningEffort": false
+          }
+        },
+        {
+          "id": "kimi-k3.1-pro",
+          "name": "Kimi K3.1 Pro",
+          "reasoning": true,
+          "input": [
+            "text",
+            "image"
+          ],
+          "contextWindow": 256000,
+          "maxTokens": 32000,
+          "compat": {
+            "supportsDeveloperRole": false,
+            "supportsStore": false,
+            "supportsReasoningEffort": false
+          }
+        }
+      ]
+    }
+  }
+}

@@ -1,5 +1,7 @@
 {
   "app.message.followUp": [],
   "app.message.dequeue": [],
-  "app.clipboard.pasteImage": "alt+v"
+  "app.clipboard.pasteImage": "alt+v",
+  "app.thinking.toggle": "ctrl+alt+t",
+  "app.tree.filter.noTools": "ctrl+alt+t"
 }

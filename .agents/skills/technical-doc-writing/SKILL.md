@@ -109,7 +109,7 @@ Leave a sentence when the claim is one fact, a caveat, or a caption. Don't split
 
 Prose still does the work a picture can't: the decision, the why, the caveat, the recommendation. Problem statements stay in sentences. Don't diagram a one-liner. Don't table one either.
 
-In Markdown, use mermaid, tables, and fenced code. In Google Docs or Confluence, use a table or a figure the reader can see without a renderer. Don't generate image files unless the user asks or the medium requires it.
+In Markdown, Mermaid is fine when the destination reliably renders it. For a substantive figure headed to a destination that doesn't render Mermaid, especially Google Docs or Confluence, make an editable standalone HTML visualization beside the document (inline SVG is fine), render it to a PNG, and embed that PNG with a Markdown image link and meaningful alt text. Inspect the figure at the document's rendered width. Don't create visuals for decoration or simple flows.
 
 A one-pager still follows this, at smaller scale: a three-row alternatives table beats three paragraphs; a full architecture diagram belongs in the design doc.
 

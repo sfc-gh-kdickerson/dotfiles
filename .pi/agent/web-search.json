@@ -1,0 +1,4 @@
+{
+  "provider": "snowflake-claude",
+  "model": "claude-haiku-5-5"
+}

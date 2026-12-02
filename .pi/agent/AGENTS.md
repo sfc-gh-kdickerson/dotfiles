@@ -17,7 +17,11 @@
 # Workflow
 
 - Use `subagent` with the general-purpose `delegate` by default. Put the assignment, scope, file permissions, and deliverable in `task`, and keep `label` short. Set `definition` to a discovered definition name when that role fits the task.
-- Pick a configured model by task type and set `model` explicitly when it is a better fit. Use a faster model for read-only scans or mechanical work and a stronger one for difficult debugging, architecture, or high-stakes review. Otherwise inherit the parent model. Fall back to the parent if an override is unavailable.
+- Pick the model by task type and set `model` explicitly:
+  - Research and information gathering (Slack, Glean, Jira, Confluence, GitHub, web): `snowflake-claude/claude-sonnet-5-5`
+  - Quick read-only scans, fetch-and-summarize, mechanical work: `snowflake-gpt/openai-gpt-6-luna`
+  - Difficult debugging, architecture, high-stakes review: `snowflake-gpt-sub/openai-gpt-6.2-sol`
+  - Otherwise inherit the parent model. Fall back to the parent if an override is unavailable.
 - Set `thinking` explicitly whenever you set `model`. An override can inherit `off`, and some models reject it with a 400 on `reasoning.effort` or `thinking`. Use `medium` for research and mechanical work, `high` for difficult debugging, architecture, or review. If a run fails with such a 400, relaunch the same assignment with a supported `thinking` level; the model choice was fine.
 - Launch subagents in the background, even when the user is waiting on the result. End the turn or keep working; the completion notification brings you back. Reserve `background: false` for nested runs. Use `subagent_message` to steer or resume a run and `subagent_stop` to cancel it. Scope the assignment rather than imposing a time limit.
 - When you create a PR or are handed one to shepherd, call `pr` with `action: "track"` right away. Call `pr` with `action: "untrack"` once it is merged or closed.

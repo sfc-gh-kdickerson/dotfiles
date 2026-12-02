@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# CWS resets /var/lib on reboot, and logind may use another name for this uid.
+set -eu
+[[ -d /etc/cloudws ]] || exit 0
+uid=$(id -u)
+[[ $(loginctl show-user "$uid" -p Linger --value) != yes ]] || exit 0
+name=$(loginctl show-user "$uid" -p Name --value)
+[[ -n "$name" && "$name" != */* && "$name" != .* ]] || exit 1
+sudo -n touch "/var/lib/systemd/linger/$name"
+[[ $(loginctl show-user "$uid" -p Linger --value) == yes ]]
