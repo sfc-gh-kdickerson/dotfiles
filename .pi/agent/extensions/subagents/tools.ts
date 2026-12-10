@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import { Type } from "typebox";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { takeToolApproval } from "../manual-skill-tool-policy/api.ts";
 import { isThinking, THINKING, type Definition, type Denials } from "./definitions.ts";
 import type { SubagentRuntime, ToolResponse } from "./run.ts";
 import { singleLine } from "./text.ts";
@@ -18,6 +19,7 @@ const statusOutput = Type.Union([
   Type.Object({ ...runState.properties, text: Type.String() }),
 ]);
 const id = Type.String({ minLength: 1, description: "Opaque run ID returned by subagent" });
+
 export const registerSubagentTools = (
   pi: ExtensionAPI,
   scope: {
@@ -51,7 +53,8 @@ export const registerSubagentTools = (
         cwd: Type.Optional(Type.String({ description: "Working directory relative to this session or absolute" })),
         background: Type.Optional(Type.Boolean()),
       }),
-      async execute(_call, params, signal, _update, ctx) {
+      async execute(call, params, signal, _update, ctx) {
+        const approved = scope.parentId === undefined && takeToolApproval(pi.events, "subagent", call, params);
         const thinking = params.thinking;
         if (thinking !== undefined && !isThinking(thinking)) throw new Error("Unknown thinking level");
         return asResult(
@@ -59,16 +62,18 @@ export const registerSubagentTools = (
             .runtime()
             .launch(
               { ...params, thinking, cwd: resolve(ctx.cwd, params.cwd ?? ".") },
-              { context: ctx, parentId: scope.parentId, deny: scope.deny },
+              { context: ctx, parentId: scope.parentId, deny: scope.deny, approved },
               signal,
             ),
         );
       },
     });
     pi.on("before_agent_start", event => {
-      const definitions = [...scope.definitions().values()];
+      const definitions = [...scope.definitions().values()].filter(def => !def.hidden);
       if (definitions.length) {
         event.systemPromptOptions.sections.subagent_definitions = `Available subagents:\n${definitions.map(def => `- ${def.name}: ${singleLine(def.description)}`).join("\n")}`;
+      } else {
+        delete event.systemPromptOptions.sections.subagent_definitions;
       }
     });
   }
@@ -89,7 +94,7 @@ export const registerSubagentTools = (
       name: "subagent_status",
       label: "Subagent status",
       description:
-        "Inspect one of your subagent runs without interrupting it. Shows the current state, active tools and their elapsed time, and how recently activity was observed. Omit id to list your live runs (run ID, label, state). Check on demand when a run takes longer than expected; do not repeatedly poll.",
+        "Inspect one of your subagent runs without interrupting it. Shows the current state, active tools and their elapsed time, and the last observed progress. Omit id to list your live runs (run ID, label, state). Check on demand when a run takes longer than expected; do not repeatedly poll.",
       outputSchema: statusOutput,
       parameters: Type.Object({
         id: Type.Optional(Type.String({ minLength: 1, description: "Opaque run ID returned by subagent; omit to list your live runs" })),

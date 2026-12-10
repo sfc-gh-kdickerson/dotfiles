@@ -1,6 +1,9 @@
 ---
 name: scope-reviewer
 description: Read-only post-implementation review for unnecessary changes in one patch.
+hidden: true
+guarded: true
+resumable: false
 thinking: medium
 deny:
   tools: [edit, write, codemode, tool_search, subagent, subagent_message, subagent_status, subagent_stop]

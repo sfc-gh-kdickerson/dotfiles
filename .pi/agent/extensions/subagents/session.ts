@@ -14,6 +14,7 @@ import {
   SettingsManager,
   type AgentSession,
   type AgentSessionEvent,
+  type AgentToolResult,
   type ExtensionContext,
   type ExtensionFactory,
   type McpExtensionOptions,
@@ -84,6 +85,10 @@ const modelActivity = (session: AgentSession): Activity => ({
 const observeActivity = (session: AgentSession, emit: (activity: Activity) => void, now: () => number) => {
   let current = modelActivity(session);
   const tools = new Map<string, { name: string; startedAt: number }>();
+  const partials = new Map<string, { output?: string; progress?: number }>();
+  const madeProgress = (detail: string) => {
+    current = { ...current, progress: { at: now(), detail }, retryUntil: undefined };
+  };
   // Finished assistant messages plus the one streaming now, matching the main working row's count.
   let completed = { count: 0, estimated: false };
   const countOf = (message: Parameters<typeof estimateTokens>[0] & { role: "assistant" }) => {
@@ -112,39 +117,74 @@ const observeActivity = (session: AgentSession, emit: (activity: Activity) => vo
     };
     if (event.type === "message_update" && event.message.role === "assistant") {
       current = { ...current, outputTokens: withLive(countOf(event.message)) };
-      if (event.assistantMessageEvent.type !== "text_delta") emit(current);
+      const stream = event.assistantMessageEvent;
+      if (stream.type === "text_delta" && stream.delta) madeProgress("model streamed reply text");
+      if (stream.type === "thinking_delta" && stream.delta) madeProgress("model streamed reasoning");
+      if (stream.type === "toolcall_delta" && stream.delta) madeProgress("model streamed tool arguments");
+      if (stream.type === "text_delta") update("responding", contentText(event.message.content));
+      else emit(current);
     } else if (event.type === "message_end" && event.message.role === "assistant") {
+      const { stopReason, content } = event.message;
+      if (
+        stopReason !== "error" &&
+        stopReason !== "aborted" &&
+        content.some(part => part.type === "toolCall" || (part.type === "text" ? part.text.length : part.thinking.length))
+      ) {
+        madeProgress("model completed a response");
+      }
       completed = withLive(countOf(event.message));
       current = { ...current, outputTokens: completed, turns: (current.turns ?? 0) + 1 };
       measure();
       emit(current);
+    } else if (event.type === "compaction_start") {
+      madeProgress("context compaction started");
+      update("compacting context");
     } else if (event.type === "compaction_end") {
-      if (event.result && !event.aborted) current = { ...current, compactions: (current.compactions ?? 0) + 1 };
+      if (event.result && !event.aborted) {
+        madeProgress("context compaction completed");
+        current = { ...current, compactions: (current.compactions ?? 0) + 1 };
+      }
       measure();
+      update("Thinking…");
+    } else if (event.type === "auto_retry_start" || event.type === "summarization_retry_scheduled") {
+      current = { ...current, retryUntil: now() + event.delayMs };
+      if (event.type === "auto_retry_start") current = { ...current, retries: (current.retries ?? 0) + 1 };
       emit(current);
-    } else if (event.type === "auto_retry_start") {
-      current = { ...current, retries: (current.retries ?? 0) + 1 };
+    } else if (
+      event.type === "auto_retry_end" ||
+      event.type === "summarization_retry_attempt_start" ||
+      event.type === "summarization_retry_finished"
+    ) {
+      current = { ...current, retryUntil: undefined };
       emit(current);
     }
     switch (event.type) {
       case "tool_execution_start":
         tools.set(event.toolCallId, { name: event.toolName, startedAt: now() });
+        madeProgress(`${event.toolName} started`);
         update(event.toolName);
         break;
-      case "tool_execution_update":
-        update(event.toolName, contentText(event.partialResult?.content));
+      case "tool_execution_update": {
+        const partial: AgentToolResult<{ progress?: number }> | undefined = event.partialResult;
+        const text = contentText(partial?.content);
+        const output = partial?.content?.some(part => part.type === "image") ? JSON.stringify(partial.content) : text.trim();
+        const progress = Number.isFinite(partial?.details?.progress) ? partial?.details.progress : undefined;
+        const previous = partials.get(event.toolCallId);
+        if ((output && output !== previous?.output) || (progress !== undefined && progress !== previous?.progress)) {
+          partials.set(event.toolCallId, { output: output || previous?.output, progress: progress ?? previous?.progress });
+          madeProgress(`${event.toolName} reported progress`);
+        }
+        update(event.toolName, text);
         break;
+      }
       case "tool_execution_end":
         tools.delete(event.toolCallId);
+        partials.delete(event.toolCallId);
+        madeProgress(`${event.toolName} finished`);
         update(Array.from(tools.values()).at(-1)?.name ?? "Thinking…", contentText(event.result?.content));
         break;
       case "message_end":
         if (event.message.role === "user" || event.message.role === "toolResult") emit(current);
-        break;
-      case "message_update":
-        if (event.assistantMessageEvent.type === "text_delta" && event.message.role === "assistant") {
-          update("responding", contentText(event.message.content));
-        }
         break;
     }
   });

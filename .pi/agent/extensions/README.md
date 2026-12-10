@@ -380,7 +380,7 @@ Work Dock has two states: a collapsed one-line count below the composer, and an 
 
 `work-dock/index.ts` (+ `config.ts`, `api.ts`, `inspector.ts`, processes adapter in `processes.ts`, `process-events.ts`, `process-inspector.ts`, `process-activity.ts`, `process-notice.ts`). Collects rows from published providers and shows counts like `2 subagents · 1 process` below the composer. RPC clients get the collapsed counts only.
 
-- With the composer empty, **↓** or **←** opens the roster. Use **↑**/**↓** to select, **Enter** to inspect, and **x** to stop the selected item. You’ll see a toast if the item doesn’t support stopping. **Esc**, `Ctrl+C`, and `Ctrl+D` close the roster.
+- With the composer empty, **↓** or **←** opens the roster. Use **↑**/**↓** to select, **Enter** to inspect, and **x** to stop the selected item. You’ll see a toast if the item doesn’t support stopping. Pressing **↑** on the first row closes the roster and returns focus to the composer. **Esc**, `Ctrl+C`, and `Ctrl+D` also close the roster.
 - Inspector keys: `Tab` (or `←`/`→`) switches Output / Details, `↑`/`↓`, `PageUp`/`PageDown`, `Ctrl+U`/`Ctrl+D`, `Home`/`End` scroll (scrolling up pauses following; `End` resumes), the tools-expand key (`app.tools.expand`, `Ctrl+O` by default) toggles the provider's view when offered, `Esc` goes back.
 - **Processes**: publishes live background processes from the `@aliou/pi-processes` package (in `settings.json` `packages`) to the dock, and draws a one-line-per-process activity widget (last output line) in the composer dock, on the same rail as the subagents widget (`lib/rail.ts`). Talks to pi-processes over `processes:*` events, decoded in `process-events.ts`, and inspects output through the Work Dock inspector. Renders `ad-process:notification` messages as quiet notice headings (also with the adapter off, so old sessions replay). Needs `npm:@aliou/pi-processes` installed.
 - `subagents` imports `work-dock/api.ts`; deleting the directory removes its dock rows too.
@@ -399,13 +399,31 @@ Work Dock has two states: a collapsed one-line count below the composer, and an 
 
 - `processes.json` (next to the extensions) is pi-processes' settings file, edited by that package's `/ps:settings`: here `widget.showStatusWidget: false` and `widget.dockDefaultState: "closed"`. Its location and format are that package's; not verified here.
 
+### manual-skill-tool-policy
+
+`manual-skill-tool-policy/index.ts`. A rule makes matching tool calls manual-only. Submit an allowed `/skill:<name>` while Pi is idle to grant up to `maxCalls` matching attempts in that request. Pasted skill text and extension messages do not grant calls, and child sessions cannot acquire grants. Codemode calls count toward the same budget as direct calls.
+
+Set rules in user `settings.json`, not project settings. Use an exact tool name and, optionally, exact values for the argument fields you want to match. Unlisted fields can vary. Omit `args` to match every call to that tool. Overlapping or invalid rules block tool calls until the settings are fixed and Pi is reloaded.
+
+The checked-in rule grants `/skill:review` one `subagent` call with `definition: "scope-reviewer"`. Calls to `delegate` are unaffected. Keep `disable-model-invocation: true` in a skill's front matter if it should also stay out of the model's skill list.
+
+<!-- settings:manualSkillToolPolicy -->
+
+| Key     | Default | Set here                                                                                                                | What it does                                                                |
+| ------- | ------- | ----------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `rules` | `[]`    | `[{"match":{"tool":"subagent","args":{"definition":"scope-reviewer"}},"allowFrom":{"skills":["review"],"maxCalls":1}}]` | Explicit skill grants for matching tool calls; read from user settings only |
+
+<!-- /settings -->
+
 ### subagents
 
-`subagents/index.ts` + modules (`tools.ts`, `run.ts`, `session.ts`, `registry.ts`, `status.ts`, `saved.ts`, `activity-widget.ts`, `browser.ts`, `definitions.ts`, `config.ts`, `completion-notice.ts`, `supervisor-notice.ts`, `transcript-view.ts`, `prompt.md`, tests in `test/`). Delegates work to child subagent sessions and shows them in a live widget above the composer and in the Work Dock.
+`subagents/index.ts` + modules (`tools.ts`, `run.ts`, `session.ts`, `registry.ts`, `status.ts`, `quiet.ts`, `saved.ts`, `activity-widget.ts`, `browser.ts`, `definitions.ts`, `config.ts`, `completion-notice.ts`, `supervisor-notice.ts`, `transcript-view.ts`, `prompt.md`, tests in `test/`). Delegates work to child subagent sessions and shows them in a live widget above the composer and in the Work Dock.
 
 - Tools registered: `subagent`, `subagent_message`, `subagent_status`, `subagent_stop`, `subagent_reply`, `contact_supervisor`. Children get a subset (`contact_supervisor` for asking the parent; `subagent` only while below `maxDepth`). Children have built-in `bash` but do not load or share `pi-processes`.
 - Commands: `/subagents` browses runs and definitions (`←`/`→`/`Tab` switch tab, `↑`/`↓` select, `Enter` opens a run, `Esc` closes). Below the retained runs it lists transcripts saved by this session's earlier runs, which open read-only.
-- Definitions: Markdown files with front matter (`name`, `description`, optional `model`, `thinking`, `deny`) in `~/.pi/agent/subagents/` and, in trusted projects, `<repo>/.pi/subagents/`. A built-in `delegate` subagent always exists. Duplicate names within one scope are dropped with a warning.
+- Definitions: Markdown files with front matter (`name`, `description`, optional `model`, `thinking`, `deny`, `hidden`, `guarded`, `resumable`) in `~/.pi/agent/subagents/` and, in trusted projects, `<repo>/.pi/subagents/`. A built-in `delegate` subagent always exists. Duplicate names within one scope are dropped with a warning.
+- `hidden: true` omits the definition from the model's subagent list. `guarded: true` requires manual policy approval for the launch's final arguments, even if the policy extension is unavailable. `resumable: false` prevents restarting a finished run by ID; it can still be inspected and, while live, stopped or steered.
+- No-progress watchdog: reports a run once per quiet stretch. Nonempty assistant text, reasoning, and tool-argument deltas; tool starts, completions, new partial output, or changed progress values; and real phase transitions reset the timer. Repeated heartbeats, polling, and queued steers do not. Supervisor waits and scheduled retry backoff are not alerted. Background runs wake the supervisor; foreground runs surface a warning. A stalled nested child is reported once through its owning root run. The watchdog never auto-stops a run.
 - Settings: `settings.json` → `subagents`:
 
 <!-- settings:subagents -->
@@ -415,6 +433,7 @@ Work Dock has two states: a collapsed one-line count below the composer, and an 
 | `defaultModel`                       | unset       | –        | Model for subagents whose request and definition name none (`provider/model` or a unique model ID); the parent's model when unset                |
 | `blockedModels`                      | `[]`        | –        | Models subagents may not run on; a launch naming one, or inheriting one from the parent, fails with the entry's message                          |
 | `maxDepth`                           | `2`         | –        | Deepest nesting of subagents; the main session is depth 0                                                                                        |
+| `quietAfterSeconds`                  | `300`       | –        | Integer seconds without observable progress before reporting a run as quiet; 0 disables; maximum 2,147,483                                       |
 | `maxLiveRuns`                        | `4`         | –        | Live runs across the session, including waiting and nested runs                                                                                  |
 | `maxRetainedRuns`                    | `20`        | –        | Finished runs kept for inspection and follow-up messages; older ones are dropped                                                                 |
 | `transcripts`                        | `"persist"` | –        | Where child sessions live: persisted beside the parent session's file, or in memory only (always in memory when the parent session is not saved) |

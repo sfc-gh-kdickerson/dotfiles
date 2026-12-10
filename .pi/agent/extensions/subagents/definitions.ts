@@ -21,6 +21,9 @@ export type Definition = {
   source: string;
   model?: string;
   thinking?: Thinking;
+  hidden?: boolean;
+  guarded?: boolean;
+  resumable?: boolean;
   deny: Denials;
 };
 
@@ -61,14 +64,28 @@ const readDenials = (value: unknown): Denials => {
 
 export const parseDefinition = (text: string, source: string): Definition => {
   const {
-    frontmatter: { name, description, model, thinking, deny },
+    frontmatter: { name, description, model, thinking, hidden, guarded, resumable, deny },
     body,
   } = parseFrontmatter(text);
   if (typeof name !== "string" || !namePattern.test(name)) throw new Error("name must contain letters, numbers, hyphens, or underscores");
   if (!nonempty(description)) throw new Error("description is required");
   if (model !== undefined && !nonempty(model)) throw new Error("model must be a nonempty string");
   if (thinking !== undefined && !isThinking(thinking)) throw new Error(`thinking must be one of ${THINKING.join(", ")}`);
-  return { name, description: description.trim(), prompt: body.trim(), source, model: model?.trim(), thinking, deny: readDenials(deny) };
+  if (hidden !== undefined && typeof hidden !== "boolean") throw new Error("hidden must be a boolean");
+  if (guarded !== undefined && typeof guarded !== "boolean") throw new Error("guarded must be a boolean");
+  if (resumable !== undefined && typeof resumable !== "boolean") throw new Error("resumable must be a boolean");
+  return {
+    name,
+    description: description.trim(),
+    prompt: body.trim(),
+    source,
+    model: model?.trim(),
+    thinking,
+    hidden,
+    guarded,
+    resumable,
+    deny: readDenials(deny),
+  };
 };
 
 export const loadDefinitions = (piAgentDir: string, trustedProject?: string) => {

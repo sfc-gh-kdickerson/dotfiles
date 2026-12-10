@@ -20,6 +20,10 @@ export type Activity = {
   effort?: string;
   activeTools?: readonly { name: string; startedAt: number }[];
   lastOutputAt?: number;
+  /** Latest evidence of progress, independent of activity events and UI updates. */
+  progress?: { at: number; detail: string };
+  /** Monotonic deadline of a scheduled retry backoff. */
+  retryUntil?: number;
   /** Output tokens generated so far; estimated while the provider has not reported usage. */
   outputTokens?: { count: number; estimated: boolean };
   /** Context use after the latest response; `tokens` and `percent` are null right after a compaction. */
@@ -47,6 +51,13 @@ export type Run<Session> = RunInfo &
 export type LiveRun<Session> = Extract<Run<Session>, { attempt: Attempt }>;
 export type Outcome = { state: "done"; result: string } | { state: "failed"; error: string };
 export const isLive = <Session>(run: Run<Session>): run is LiveRun<Session> => "attempt" in run;
+
+export const lastProgress = <Session>(run: LiveRun<Session>) => {
+  const observed = run.state === "running" ? run.activity.progress : undefined;
+  return observed && observed.at >= run.stateSince
+    ? observed
+    : { at: run.stateSince, detail: run.state === "starting" ? "child session starting" : "run entered the current phase" };
+};
 
 const info = ({
   id,

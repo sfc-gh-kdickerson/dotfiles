@@ -2,8 +2,9 @@ import { randomUUID } from "node:crypto";
 import type { JsonObject } from "@earendil-works/pi-ai";
 import type { SubagentSettings } from "./config.ts";
 import type { Definition, Denials, Thinking } from "./definitions.ts";
+import { watchQuietRuns } from "./quiet.ts";
 import { createRunRegistry, isLive, type Activity, type Attempt, type Outcome, type RunInfo } from "./registry.ts";
-import { describeRunStatus, resultStats, withPartial } from "./status.ts";
+import { describeQuietRun, describeRunStatus, resultStats, withPartial } from "./status.ts";
 import { singleLine } from "./text.ts";
 import type { TranscriptSource } from "./transcript-view.ts";
 import type { SupervisorAnswer, SupervisorQuestion } from "./supervisor-notice.ts";
@@ -43,7 +44,8 @@ export type CompletionDetails = { model?: string };
 export type Notice =
   | { type: "question"; details: SupervisorQuestion }
   | { type: "answered"; details: SupervisorAnswer }
-  | { type: "complete"; content: string; details: CompletionDetails };
+  | { type: "complete"; content: string; details: CompletionDetails }
+  | { type: "quiet"; content: string; background: boolean };
 export type ToolResponse = { text: string; id?: string; error?: boolean; data?: JsonObject };
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -80,6 +82,9 @@ export const createSubagentRuntime = <Context>(options: {
     const label = `${run.definition} · ${run.label}`;
     return parent ? `${chain(parent)} → ${label}` : label;
   };
+  const stopWatching = watchQuietRuns(registry, options.settings.quietAfterSeconds * 1000, (run, root, quietFor) => {
+    announce({ type: "quiet", content: describeQuietRun(run, root, chain(run), quietFor), background: root.background });
+  });
   const ask = (id: string, text: string, context?: string, signal?: AbortSignal): Promise<string> => {
     if (closed || signal?.aborted) throw new Error("Subagent is stopping");
     if (rootForeground) throw new Error("The root is blocked on a foreground subagent. Use a background run to ask the supervisor.");
@@ -164,7 +169,7 @@ export const createSubagentRuntime = <Context>(options: {
     registry,
     launch(
       input: Launch,
-      owner: { context: Context; parentId?: string; deny?: Denials },
+      owner: { context: Context; parentId?: string; deny?: Denials; approved?: boolean },
       signal?: AbortSignal,
     ): ToolResponse | Promise<ToolResponse> {
       const definitionName = input.definition ?? "delegate";
@@ -172,6 +177,9 @@ export const createSubagentRuntime = <Context>(options: {
       if (!definition) throw new Error(`Unknown subagent ${JSON.stringify(definitionName)}`);
       const task = required(input.task, "task");
       const label = required(input.label, "label").trim();
+      if (definition.guarded && (owner.parentId !== undefined || !owner.approved)) {
+        throw new Error(`${definitionName} requires manual tool approval`);
+      }
       const background = input.background ?? owner.parentId === undefined;
       const run = registry.start({ task, label, definition: definitionName, cwd: input.cwd, parentId: owner.parentId, background });
       const work = execute(
@@ -204,6 +212,9 @@ export const createSubagentRuntime = <Context>(options: {
         return { text: `Steered ${previous.label}`, id, data: { id, label: previous.label } };
       }
       if (previous.state === "waiting") throw new Error("Subagent is waiting for subagent_reply");
+      if (options.definitions.get(previous.definition)?.resumable === false) {
+        throw new Error(`Cannot resume ${previous.definition}; start a new authorized run instead`);
+      }
       const run = registry.resume(id, parentId);
       const work = execute(run, async () => run.session, message, signal);
       return run.background ? { text: `Resumed ${run.label}\nRun ID: ${id}`, id, data: { id, label: run.label } } : work;
@@ -231,6 +242,7 @@ export const createSubagentRuntime = <Context>(options: {
     },
     async shutdown() {
       closed = true;
+      stopWatching();
       await registry.shutdown();
       await Promise.allSettled(attempts.values());
       await registry.shutdown();

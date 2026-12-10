@@ -1,6 +1,6 @@
 import { compactCount, elapsed } from "../lib/format.ts";
 import { tildePath } from "../lib/layout.ts";
-import { isLive, type Activity, type Run } from "./registry.ts";
+import { isLive, lastProgress, type Activity, type LiveRun, type Run } from "./registry.ts";
 import { singleLine } from "./text.ts";
 import type { TranscriptSource } from "./transcript-view.ts";
 
@@ -74,6 +74,28 @@ export const recentActions = (messages: Messages, limit = 20): string[] => {
   return calls.length > limit ? [`(${calls.length - limit} earlier calls)`, ...lines] : lines;
 };
 
+const activeToolSummary = (tools: NonNullable<Activity["activeTools"]>, now: number) => {
+  const calls = tools.slice(0, 5).map(({ name, startedAt }) => `${bounded(name, 80)} (${elapsed(now - startedAt)})`);
+  if (tools.length > calls.length) calls.push(`+${tools.length - calls.length} more`);
+  return calls.join(", ");
+};
+
+export const describeQuietRun = <Session>(run: LiveRun<Session>, root: LiveRun<Session>, path: string, quietFor: number) => {
+  const progress = lastProgress(run);
+  const now = progress.at + quietFor;
+  const tools = run.state === "running" ? (run.activity.activeTools ?? []) : [];
+  return [
+    `Subagent quiet for ${elapsed(quietFor)}: ${bounded(path, 240)}`,
+    `Run ID: ${root.id}`,
+    ...(root.id === run.id ? [] : [`Quiet child run ID: ${run.id}`]),
+    `Last progress: ${bounded(progress.detail, 120)}.`,
+    ...(tools.length ? [`Active tools: ${activeToolSummary(tools, now)}.`] : []),
+    run.id !== root.id || !root.background
+      ? "Use /subagents to inspect the run."
+      : "Use subagent_status with includeActions to inspect the recent tool calls.",
+  ].join("\n");
+};
+
 export const describeRunStatus = <Session>(run: Run<Session>, now: number, includeOutput: boolean, actions?: Messages): string => {
   const live = isLive(run);
   const activity = "activity" in run ? run.activity : undefined;
@@ -91,14 +113,17 @@ export const describeRunStatus = <Session>(run: Run<Session>, now: number, inclu
   ];
   const usage = usageSummary(activity);
   if (usage) lines.push(`Usage: ${usage}`);
-  if (tools.length) {
-    const calls = tools.slice(0, 5).map(({ name, startedAt }) => `${bounded(name, 80)} (${elapsed(now - startedAt)})`);
-    if (tools.length > calls.length) calls.push(`+${tools.length - calls.length} more`);
-    lines.push(`Active tools: ${calls.join(", ")}`);
-  }
+  if (tools.length) lines.push(`Active tools: ${activeToolSummary(tools, now)}`);
   if (live) {
     lines.push(run.lastActivityAt === undefined ? "No activity observed yet" : `Last activity: ${elapsed(now - run.lastActivityAt)} ago`);
     if (activity?.lastOutputAt !== undefined) lines.push(`Last output: ${elapsed(now - activity.lastOutputAt)} ago`);
+    if (run.state !== "waiting") {
+      const progress = lastProgress(run);
+      lines.push(`Last progress: ${elapsed(now - progress.at)} ago (${bounded(progress.detail, 120)})`);
+      if (activity?.retryUntil !== undefined && activity.retryUntil > now) {
+        lines.push(`Scheduled retry backoff: ${elapsed(activity.retryUntil - now)} remaining`);
+      }
+    }
   }
   if (run.state === "failed") lines.push(`Error: ${bounded(run.error, 512)}`);
   if (includeOutput) {

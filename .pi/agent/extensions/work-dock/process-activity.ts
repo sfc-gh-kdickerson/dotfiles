@@ -1,6 +1,6 @@
 // A compact live row per running process in the composer dock, like the subagents widget.
 import type { ExtensionAPI, ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
-import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { mixColors, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { dockActivity } from "../composer-layout/roles.ts";
 import { RAIL_CELLS, renderRail } from "../lib/rail.ts";
 import { inline } from "../lib/text.ts";
@@ -12,6 +12,17 @@ import type { ProcessView } from "./process-inspector.ts";
 export type ActivityProcess = Pick<Process, "id" | "name" | "status" | "startTime">;
 
 const SEP = " · ";
+const PULSE_PERIOD_MS = 2500;
+const PULSE_FRAME_MS = 50;
+const PULSE_MAX_FADE = 0.46;
+const RUNNING_DOT = "\u{F09DE}"; // Nerd Fonts: md-circle_medium
+
+const runningDot = (theme: Theme, now: number): string => {
+  const phase = ((now % PULSE_PERIOD_MS) / PULSE_PERIOD_MS) * 2 * Math.PI;
+  const fade = (PULSE_MAX_FADE * (1 - Math.cos(phase))) / 2;
+  const fg = mixColors(theme.colors.success, theme.colors.userMessageBg, fade, "srgb");
+  return theme.style(RUNNING_DOT, { fg }) + " ";
+};
 
 type Row = { process: ActivityProcess; kind: "running" | "stopping" };
 
@@ -42,9 +53,10 @@ export const renderProcessActivity = (
   if (visible.length < rows.length && visible.length === height - 1) visible.pop();
   const room = width - RAIL_CELLS;
   const divider = theme.fg("dim", SEP);
+  let runningMark: string | undefined;
   const entries = visible.map(({ process, kind }) => {
     const stopping = kind === "stopping";
-    const mark = stopping ? theme.fg("warning", "◌ ") : theme.fg("success", "● ");
+    const mark = stopping ? theme.fg("warning", "◌ ") : (runningMark ??= runningDot(theme, now));
     const elapsed = typeof process.startTime === "number" ? formatElapsed(now - process.startTime) : "";
     const facts = [...(stopping ? [theme.fg("warning", "stopping")] : []), ...(elapsed ? [theme.fg("muted", elapsed)] : [])];
     const tail = facts.length ? divider + facts.join(divider) : "";
@@ -66,13 +78,14 @@ export function mountProcessActivity(
   const lastLines = new Map<string, string>();
   let render: (() => void) | undefined;
   let stopTicker: (() => void) | undefined;
+  let tickMs = 0;
   const sync = () => {
     const processes = view.list();
-    const showing = activityRows(processes).length > 0;
-    if (showing) stopTicker ??= startTicker(1000, sync);
-    else if (stopTicker) {
-      stopTicker();
-      stopTicker = undefined;
+    const nextTickMs = processes.some(process => process.status === "running") ? PULSE_FRAME_MS : processes.some(isLive) ? 1000 : 0;
+    if (nextTickMs !== tickMs) {
+      stopTicker?.();
+      tickMs = nextTickMs;
+      stopTicker = tickMs ? startTicker(tickMs, () => render?.()) : undefined;
     }
     for (const id of lastLines.keys()) if (!processes.some(process => process.id === id)) lastLines.delete(id);
     for (const process of processes) {

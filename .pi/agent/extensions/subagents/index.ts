@@ -2,6 +2,8 @@ import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { getAgentDir, type ExtensionAPI, type ExtensionContext, type ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import { effectiveSettings } from "../lib/settings.ts";
+import { readUserPolicy } from "../manual-skill-tool-policy/config.ts";
+import { registerPolicy } from "../manual-skill-tool-policy/policy.ts";
 import { publishToolPresentation, requestQuietTranscript } from "../quiet-transcript/api.ts";
 import { publishDockProvider } from "../work-dock/api.ts";
 import { mountActivity } from "./activity-widget.ts";
@@ -102,6 +104,14 @@ export default function subagents(pi: ExtensionAPI) {
               { triggerTurn: true, deliverAs: "followUp" },
             );
             break;
+          case "quiet":
+            if (notice.background) {
+              pi.sendMessage(
+                { customType: "subagents-quiet", content: notice.content, display: true },
+                { triggerTurn: true, deliverAs: "followUp" },
+              );
+            } else ctx.ui.notify(notice.content, "warning");
+            break;
         }
       },
       spawn: request =>
@@ -114,6 +124,7 @@ export default function subagents(pi: ExtensionAPI) {
             controls:
               (deny): ExtensionFactory =>
               childPi => {
+                registerPolicy(childPi, { read: cwd => readUserPolicy(cwd, piAgentDir), allowManualInput: false });
                 registerSubagentTools(childPi, {
                   runtime: () => instance,
                   definitions: () => loaded.definitions,

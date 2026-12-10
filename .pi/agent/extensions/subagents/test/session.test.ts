@@ -3,10 +3,18 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { createFauxCore, fauxAssistantMessage, fauxToolCall, getCurrentSystemPrompt, getCurrentTools } from "@earendil-works/pi-ai";
+import {
+  createFauxCore,
+  fauxAssistantMessage,
+  fauxThinking,
+  fauxToolCall,
+  getCurrentSystemPrompt,
+  getCurrentTools,
+} from "@earendil-works/pi-ai";
 import { initTheme, type ExtensionAPI, type Theme, type McpExtensionOptions } from "@earendil-works/pi-coding-agent";
 import type { TUI } from "@earendil-works/pi-tui";
 import { stripVTControlCharacters } from "node:util";
+import { Type } from "typebox";
 import { DELEGATE, loadDefinitions } from "../definitions.ts";
 import type { Activity } from "../registry.ts";
 import { createChild, transcriptDir } from "../session.ts";
@@ -188,7 +196,7 @@ test("SDK child isolates extensions and enforces inherited denials after MCP con
 });
 
 test(
-  "SDK child observes a live bash call, timestamps its output, and saves its transcript beside the parent",
+  "SDK child observes a live bash call and streamed tool and model progress, and saves its transcript beside the parent",
   { timeout: 8_000 },
   async t => {
     const { dir } = fixture(t);
@@ -196,7 +204,11 @@ test(
     const faux = createFauxCore({ provider: "subagents-bash-test", models: [{ id: "fake", name: "Mock" }] });
     const model = faux.getModel();
     faux.setResponses([
-      fauxAssistantMessage([fauxToolCall("bash", { command: "sleep 0.2; printf 'bash fixture output\\n'" })]),
+      fauxAssistantMessage([
+        fauxThinking("Run the fixtures"),
+        fauxToolCall("bash", { command: "sleep 0.2; printf 'bash fixture output\\n'" }),
+        fauxToolCall("fixture_progress", {}),
+      ]),
       fauxAssistantMessage("done"),
     ]);
     const child = await createChild(
@@ -224,6 +236,17 @@ test(
             streamSimple: faux.streamSimple,
             models: [model],
           });
+          pi.registerTool({
+            name: "fixture_progress",
+            label: "Report progress",
+            description: "Report new progress and repeated heartbeats",
+            parameters: Type.Object({}),
+            async execute(_id, _args, _signal, update) {
+              for (const progress of [1, 1, 2]) update?.({ content: [], details: { progress } });
+              for (const text of ["one", "one", "two"]) update?.({ content: [{ type: "text", text }], details: {} });
+              return { content: [], details: {} };
+            },
+          });
         },
         mcp: { loadConfig: () => ({ errors: [], servers: [] }) },
       },
@@ -235,6 +258,11 @@ test(
       const finished = events.find(({ activeTools, output }) => activeTools?.length === 0 && output.includes("bash fixture output"));
       assert.equal(bash?.name, "bash");
       assert.ok(finished?.lastOutputAt !== undefined && finished.lastOutputAt >= bash.startedAt);
+      assert.ok(events.some(({ progress }) => progress?.detail === "model streamed reasoning"));
+      assert.ok(events.some(({ progress }) => progress?.detail === "model streamed tool arguments"));
+      assert.ok(events.some(({ progress }) => progress?.detail === "model streamed reply text"));
+      const toolProgress = events.flatMap(({ progress }) => (progress?.detail === "fixture_progress reported progress" ? [progress] : []));
+      assert.equal(new Set(toolProgress).size, 4);
       assert.equal(events.at(-1)?.turns, 2);
       assert.equal(child.lastReply(), "done");
       assert.equal(dirname(child.transcriptFile ?? ""), transcriptDir(parentFile));

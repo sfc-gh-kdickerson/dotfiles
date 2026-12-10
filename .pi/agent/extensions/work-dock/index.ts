@@ -170,8 +170,10 @@ const mount = (pi: ExtensionAPI, ctx: ExtensionContext, maxRows: number) => {
           invalidate() {},
           handleInput(data: string) {
             if (isKeyRelease(data)) return;
-            if (matchesKey(data, "up")) selected = moveSelection(selected, -1, rows.length);
-            else if (matchesKey(data, "down")) selected = moveSelection(selected, 1, rows.length);
+            if (matchesKey(data, "up")) {
+              if (selected === 0) return close();
+              selected = moveSelection(selected, -1, rows.length);
+            } else if (matchesKey(data, "down")) selected = moveSelection(selected, 1, rows.length);
             else if (matchesKey(data, "enter")) {
               const row = rows[selected];
               if (row) void inspect(row);
@@ -211,9 +213,10 @@ const mount = (pi: ExtensionAPI, ctx: ExtensionContext, maxRows: number) => {
             });
             const inspectHint = rows[selected]?.provider.inspect ? " · Enter inspect" : "";
             const scroll = rows.length > limit ? `${selected + 1}/${rows.length} · ` : "";
-            return [theme.fg("text", "main"), ...lines, theme.fg("dim", `${scroll}↑↓ select${inspectHint} · x kill · Esc back`)].map(line =>
-              truncateToWidth(line, width),
-            );
+            const selectHint = selected === 0 ? "↓ select" : "↑↓ select";
+            const backHint = selected === 0 ? "↑/Esc back" : "Esc back";
+            const hint = `${scroll}${selectHint}${inspectHint} · x kill · ${backHint}`;
+            return [theme.fg("text", "main"), ...lines, theme.fg("dim", hint)].map(line => truncateToWidth(line, width));
           },
         };
         offInput = ctx.ui.onTerminalInput(data => {

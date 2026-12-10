@@ -93,7 +93,24 @@ const setup = (kill?: DockProvider["kill"]) => {
   };
 };
 
+const up = "\x1b[A";
 const down = "\x1b[B";
+
+test("up moves to the first row, then returns focus to the composer", t => {
+  const dock = setup();
+  t.after(dock.close);
+  dock.press(down);
+  dock.press(down);
+  assert.match(dock.frame(80).join("\n"), /› 二番/);
+
+  dock.press(up);
+  assert.match(dock.frame(80).join("\n"), /› one/);
+
+  dock.press(up);
+  assert.deepEqual(dock.frame(80), ["2 jobs · ↓/← expand"]);
+  dock.press("hello");
+  assert.equal(dock.draft(), "hello");
+});
 
 test("x kills the selected row only when the roster is focused and skips duplicate requests in flight", async t => {
   const calls: Array<[string, ExtensionContext]> = [];

@@ -15,6 +15,7 @@ import { settings as footer } from "../agent/extensions/footer/index.ts";
 import { settings as imageChips } from "../agent/extensions/image-chips/index.ts";
 import { settingsLeaves, type Section } from "../agent/extensions/lib/settings.ts";
 import { linksSettings } from "../agent/extensions/links/config.ts";
+import { manualSkillToolPolicy } from "../agent/extensions/manual-skill-tool-policy/config.ts";
 import { settings as startupUpdates } from "../agent/extensions/no-update-nag.ts";
 import { settings as quietTranscript } from "../agent/extensions/quiet-transcript/config.ts";
 import { settings as review } from "../agent/extensions/review/config.ts";
@@ -39,6 +40,7 @@ export const sections: readonly Section[] = [
   footer,
   imageChips,
   linksSettings,
+  manualSkillToolPolicy,
   quietTranscript,
   review,
   sessionPrsSettings,
