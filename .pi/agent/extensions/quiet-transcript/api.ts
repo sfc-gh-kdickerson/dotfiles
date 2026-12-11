@@ -43,6 +43,10 @@ export type ToolPresentation = {
   readonly nested?: (details: unknown) => readonly NestedCall[];
   /** Lines drawn under the call's header. Styled, unclipped; respect maxRows in Expanded. */
   readonly body?: (call: ToolBodyCall, options: ToolBodyOptions) => readonly string[] | undefined;
+  /** Full text under the call's header in Expanded, wrapped to fit instead of using the preview row budget. */
+  readonly expandedBody?: (call: ToolBodyCall) => string | undefined;
+  /** Durable one-line receipt appended to collapsed transcript summaries. */
+  readonly collapsedReceipt?: (call: ToolBodyCall) => string | undefined;
   /**
    * Open Collapsed rows show only the first `rows` lines of a successful result, then a count of the rest; `text`
    * picks the part worth previewing. Running calls show no result text; failures show in full.

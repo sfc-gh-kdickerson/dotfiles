@@ -20,7 +20,10 @@ const statusOutput = Type.Union([
   Type.Object({ ...runState.properties, text: Type.String() }),
 ]);
 const id = Type.String({ minLength: 1, description: "Opaque run ID returned by subagent" });
-type LaunchSettings = Pick<SubagentSettings, "allowedModels" | "blockedModels" | "maxLiveRuns">;
+type LaunchSettings = Pick<SubagentSettings, "allowedModels" | "blockedModels" | "maxLiveRuns"> & {
+  backendModels?: readonly string[];
+  claimsBackend?(model: string): boolean;
+};
 
 export const registerSubagentTools = (
   pi: ExtensionAPI,
@@ -36,12 +39,16 @@ export const registerSubagentTools = (
 ) => {
   const allowed = (name: string) => !scope.deny?.tools.includes(name);
   const canLaunch = scope.canLaunch && allowed("subagent");
-  const registerLaunch = ({ allowedModels, blockedModels, maxLiveRuns }: LaunchSettings) => {
+  const registerLaunch = ({ allowedModels, blockedModels, maxLiveRuns, backendModels = [], claimsBackend }: LaunchSettings) => {
     if (!canLaunch) return;
-    const choices = allowedModels.filter(model => !findBlockedModel(model, blockedModels));
+    const choices = [
+      ...allowedModels.filter(model => !claimsBackend?.(model) && !findBlockedModel(model, blockedModels)),
+      ...backendModels,
+    ];
     const guidance = "Optional. Leave unset unless the task has a clear reason to use a different model.";
+    const external = backendModels.length ? ` Enabled external models: ${backendModels.join(", ")}.` : "";
     const model = !allowedModels.length
-      ? Type.String({ description: `${guidance} Use provider/model or a unique model ID.` })
+      ? Type.String({ description: `${guidance} Use provider/model or a unique model ID.${external}` })
       : choices.length
         ? Type.String({ enum: choices, description: guidance })
         : undefined;

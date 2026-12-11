@@ -1,5 +1,5 @@
 import { readFileSync, realpathSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
   createAgentSession,
@@ -19,6 +19,9 @@ import {
   type ExtensionFactory,
   type McpExtensionOptions,
 } from "@earendil-works/pi-coding-agent";
+import { matches, readUserPolicy } from "../manual-skill-tool-policy/config.ts";
+import { createBackendSession } from "./backend-session.ts";
+import type { Backends } from "./backends.ts";
 import { findBlockedModel, type BlockedModel } from "./config.ts";
 import { EMPTY_DENIALS, inheritDenials, type Denials } from "./definitions.ts";
 import type { Activity } from "./registry.ts";
@@ -239,21 +242,25 @@ export const createChild = async (
     transcripts = "persist",
     allowedModels = [],
     blockedModels = [],
+    backends,
     mcp: mcpOptions = {},
   }: {
     piAgentDir: string;
     allowedModels?: readonly string[];
     blockedModels?: readonly BlockedModel[];
+    backends?: Backends;
     controls: (deny: Denials) => ExtensionFactory;
     transcripts?: Transcripts;
     mcp?: McpExtensionOptions;
   },
 ): Promise<ChildSession> => {
-  const model = resolveModel(request.model ?? request.definition.model, request.context);
+  const reference = request.model ?? request.definition.model;
+  const external = backends?.select(reference, blockedModels);
+  const model = external ? undefined : resolveModel(reference, request.context);
   const qualified = model && `${model.provider}/${model.id}`;
   const blocked = qualified ? findBlockedModel(qualified, blockedModels) : undefined;
   if (blocked) throw new Error(`Model ${qualified} is blocked for subagents. ${blocked.message ?? "Pick another model."}`);
-  if (allowedModels.length) {
+  if (!external && allowedModels.length) {
     if (!qualified)
       throw new Error("No model resolved for this subagent. Set subagents.defaultModel to an allowed model in settings.json.");
     if (!allowedModels.includes(qualified)) throw new Error(`Model ${qualified} is not in subagents.allowedModels in settings.json.`);
@@ -269,6 +276,58 @@ export const createChild = async (
   settings.setProjectTrusted(trusted);
   const deny = inheritDenials(request.inherited ?? EMPTY_DENIALS, request.definition.deny);
   const allowed = (name: string) => !deny.tools.includes(name);
+  if (external) {
+    if (request.definition.guarded) throw new Error("Guarded subagents require a native Pi model");
+    if (request.context.modelRegistry.getAll().some(model => `${model.provider}/${model.id}` === external.alias))
+      throw new Error(`External subagent alias ${external.alias} conflicts with a native model`);
+    const fromParent = relative(realpathSync(request.context.cwd), cwd);
+    if (!request.context.isProjectTrusted() || isAbsolute(fromParent) || fromParent === ".." || fromParent.startsWith(`..${sep}`))
+      throw new Error("External subagents require a trusted session and a cwd inside its workspace");
+    const policy = readUserPolicy(cwd, piAgentDir);
+    if (!policy.rules) throw new Error(`Manual skill tool policy: ${policy.error}`);
+    const normalizePath = (value: unknown) => (typeof value === "string" ? resolve(cwd, value) : value);
+    const rules = policy.rules.map(rule => {
+      const args = rule.match.args;
+      return args && Object.hasOwn(args, "path")
+        ? { ...rule, match: { ...rule.match, args: { ...args, path: normalizePath(args.path) } } }
+        : rule;
+    });
+    request.signal.throwIfAborted();
+    const create = await external.load();
+    request.signal.throwIfAborted();
+    return createBackendSession({
+      create,
+      options: {
+        cwd,
+        model: external.model,
+        thinking: request.thinking ?? request.definition.thinking,
+        systemPrompt: [sharedPrompt(), request.definition.prompt].filter(Boolean).join("\n\n"),
+        signal: request.signal,
+        requireUnrestrictedTools() {
+          // Pi applies launch rules on the subagent tool itself, before the backend starts.
+          if (Object.values(deny).some(names => names.length) || rules.some(rule => rule.match.tool !== "subagent")) {
+            throw new Error("This backend cannot enforce the Pi tool restrictions for this run. Choose a native Pi model.");
+          }
+        },
+        authorizeTool(name, args, scope) {
+          if (!allowed(name)) throw new Error("Tool denied for this subagent");
+          const input = Object.hasOwn(args, "path") ? { ...args, path: normalizePath(args.path) } : args;
+          const blocked = rules.some(rule => {
+            if (scope !== "projection") return matches(rule, name, input);
+            // An indirect read may disclose any line of this file, regardless of line options.
+            const constraints = rule.match.args;
+            const path = constraints && Object.hasOwn(constraints, "path") ? { path: constraints.path } : undefined;
+            return matches({ ...rule, match: { tool: rule.match.tool, args: path } }, name, input);
+          });
+          if (blocked) throw new Error(`This ${name} call requires manual approval in the root session.`);
+        },
+      },
+      alias: external.alias,
+      name: external.name,
+      manager: childSessionManager(cwd, transcripts, request.context.sessionManager.getSessionFile(), request.run),
+      settings,
+    });
+  }
   const guard: ExtensionFactory = pi => {
     pi.on("tool_call", event => {
       if (!allowed(event.toolName)) return { block: true, reason: "Tool denied for this subagent" };

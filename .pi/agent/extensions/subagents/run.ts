@@ -11,8 +11,8 @@ import type { TrackedRequest, TrackedRun } from "./tracking.ts";
 import type { SupervisorAnswer, SupervisorQuestion } from "./supervisor-notice.ts";
 
 export type ChildSession = {
-  prompt(task: string, onActivity: (activity: Activity) => void): Promise<string>;
-  steer(message: string): Promise<void>;
+  prompt(task: string, onActivity: (activity: Activity) => void, signal: AbortSignal): Promise<string>;
+  steer(message: string): Promise<void | "delivered" | "followup">;
   activity(): Activity;
   /** The latest non-empty reply text since the current prompt began, kept when the run fails or is stopped. */
   lastReply(): string;
@@ -68,6 +68,8 @@ export const createSubagentRuntime = <Context>(options: {
     onError: options.onError,
   });
   const attempts = new Map<string, Promise<ToolResponse>>();
+  const latest = new WeakMap<ChildSession, Attempt>();
+  const queuedFollowups = new Set<string>();
   let rootForeground = 0;
   let closed = false;
   const announce = (notice: Notice) => {
@@ -135,7 +137,12 @@ export const createSubagentRuntime = <Context>(options: {
       try {
         session = registry.live(run.id, run.attempt) ? await getSession() : undefined;
         if (!session || !registry.live(run.id, run.attempt)) return { text: "Subagent stopped", id: run.id, error: true };
-        const result = await session.prompt(task, activity => registry.update(run.id, run.attempt, activity));
+        latest.set(session, run.attempt);
+        const result = await session.prompt(
+          task,
+          activity => registry.update(run.id, run.attempt, activity),
+          run.attempt.controller.signal,
+        );
         outcome = { state: "done", result };
       } catch (error) {
         outcome = { state: "failed", error: errorText(error) };
@@ -165,6 +172,17 @@ export const createSubagentRuntime = <Context>(options: {
     });
     attempts.set(run.id, work);
     return work;
+  };
+  const requireResumable = (definition: string) => {
+    if (options.definitions.get(definition)?.resumable === false) {
+      throw new Error(`Cannot resume ${definition}; start a new authorized run instead`);
+    }
+  };
+  const resume = (id: string, message: string, parentId?: string, signal?: AbortSignal) => {
+    requireResumable(registry.own(id, parentId).definition);
+    const run = registry.resume(id, parentId);
+    const work = execute(run, async () => run.session, message, signal);
+    return run.background ? { text: `Resumed ${run.label}\nRun ID: ${id}`, id, data: { id, label: run.label } } : work;
   };
   return {
     registry,
@@ -241,16 +259,47 @@ export const createSubagentRuntime = <Context>(options: {
       const previous = registry.own(id, parentId);
       if (previous.managed) throw new Error("This run is controlled by its owning extension and cannot be steered or resumed");
       if (previous.state === "running") {
-        await previous.session.steer(message);
-        return { text: `Steered ${previous.label}`, id, data: { id, label: previous.label } };
+        const work = attempts.get(id);
+        const result = await previous.session.steer(message);
+        if (result !== "followup") return { text: `Steered ${previous.label}`, id, data: { id, label: previous.label } };
+        // A backend may request a follow-up only when it knows it did not submit the steer.
+        requireResumable(previous.definition);
+        signal?.throwIfAborted();
+        if (queuedFollowups.has(id)) throw new Error("A follow-up is already queued for this subagent");
+        const canResume = () => {
+          const current = registry.get(id);
+          return (
+            !closed &&
+            current?.state === "done" &&
+            current.session === previous.session &&
+            latest.get(current.session) === previous.attempt &&
+            !attempts.has(id)
+          );
+        };
+        if (canResume()) return resume(id, message, parentId, signal);
+        if (!work || !registry.live(id, previous.attempt)) throw new Error("Subagent is no longer streaming; retry to resume it");
+        if (!previous.background) {
+          await work;
+          signal?.throwIfAborted();
+          if (!canResume()) throw new Error("Subagent did not complete; follow-up was not sent");
+          return resume(id, message, parentId, signal);
+        }
+        queuedFollowups.add(id);
+        void work
+          .then(() => {
+            if (canResume()) return resume(id, message, parentId);
+          })
+          .finally(() => queuedFollowups.delete(id))
+          .catch(options.onError);
+        return {
+          text: `Queued a follow-up for ${previous.label} if the current attempt completes`,
+          id,
+          data: { id, label: previous.label },
+        };
       }
       if (previous.state === "waiting") throw new Error("Subagent is waiting for subagent_reply");
-      if (options.definitions.get(previous.definition)?.resumable === false) {
-        throw new Error(`Cannot resume ${previous.definition}; start a new authorized run instead`);
-      }
-      const run = registry.resume(id, parentId);
-      const work = execute(run, async () => run.session, message, signal);
-      return run.background ? { text: `Resumed ${run.label}\nRun ID: ${id}`, id, data: { id, label: run.label } } : work;
+      if (queuedFollowups.has(id)) throw new Error("A follow-up is already queued for this subagent");
+      return resume(id, message, parentId, signal);
     },
     status(id: string, includeOutput = false, parentId?: string, includeActions = false): ToolResponse {
       const run = registry.own(id, parentId);

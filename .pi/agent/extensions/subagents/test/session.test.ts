@@ -67,13 +67,31 @@ test("subagent definitions use trusted project precedence and report invalid fil
 });
 
 test("SDK declares a fixed, optional model enum from startup settings", async t => {
-  const { dir } = fixture(t);
+  const { dir, write } = fixture(t);
+  const agentDirEnv = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = dir;
+  t.after(() => {
+    if (agentDirEnv === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = agentDirEnv;
+  });
+  write(
+    "subagent-backends/external/backend.json",
+    JSON.stringify({
+      version: 1,
+      id: "external",
+      models: [
+        { alias: "external/ready", model: "ready", name: "Ready", enabled: true },
+        { alias: "external/disabled", model: "disabled", name: "Disabled", enabled: false },
+        { alias: "external/blocked", model: "blocked", name: "Blocked", enabled: true },
+      ],
+    }),
+  );
   const faux = createFauxCore({ provider: "subagents-schema-test", models: [{ id: "parent", name: "Mock" }] });
   const model = faux.getModel();
   const packets: Context[] = [];
   const writeSettings = (allowedModels: string[]) =>
     writeFileSync(join(dir, "settings.json"), JSON.stringify({ subagents: { allowedModels, blockedModels: [{ model: "blocked" }] } }));
-  writeSettings(["test/b", "test/blocked", "test/a"]);
+  writeSettings(["test/b", "test/blocked", "test/a", "external/disabled"]);
   const settingsManager = SettingsManager.create(dir, dir);
   const resources = new DefaultResourceLoader({
     cwd: dir,
@@ -127,11 +145,12 @@ test("SDK declares a fixed, optional model enum from startup settings", async t 
   assert.ok(launch);
   const schema = launch.parameters as { properties: { model: { type: string; enum: string[] } }; required?: string[] };
   assert.equal(schema.properties.model.type, "string");
-  assert.deepEqual(schema.properties.model.enum, ["test/a", "test/b"]);
+  assert.deepEqual(schema.properties.model.enum, ["test/a", "test/b", "external/ready"]);
   assert.ok(!schema.required?.includes("model"));
   assert.equal(JSON.stringify(declarations[1]), JSON.stringify(declarations[0]));
   assert.equal(JSON.stringify(packets[1]!.messages[0]), JSON.stringify(packets[0]!.messages[0]));
 
+  rmSync(join(dir, "subagent-backends"), { recursive: true });
   await session.reload();
   faux.setResponses([fauxAssistantMessage("Third")]);
   await session.prompt("After reload");
@@ -270,7 +289,7 @@ test("SDK child isolates extensions and enforces inherited denials after MCP con
     }
     assert.equal(child.activity().model, "Mock");
     assert.equal(child.activity().effort, "high");
-    assert.equal(await child.prompt("Try tools", () => {}), "finished");
+    assert.equal(await child.prompt("Try tools", () => {}, new AbortController().signal), "finished");
     assert.deepEqual(connect, ["mock"]);
     assert.deepEqual(called, ["ping"]);
     assert.ok(all.includes("mcp__mock__ping") && declared.includes("codemode"));
@@ -349,7 +368,7 @@ test(
     );
     try {
       const events: Activity[] = [];
-      assert.equal(await child.prompt("Run the fixture", event => events.push(event)), "done");
+      assert.equal(await child.prompt("Run the fixture", event => events.push(event), new AbortController().signal), "done");
       const bash = events.find(({ activeTools }) => activeTools?.some(({ name }) => name === "bash"))?.activeTools?.[0];
       const finished = events.find(({ activeTools, output }) => activeTools?.length === 0 && output.includes("bash fixture output"));
       assert.equal(bash?.name, "bash");

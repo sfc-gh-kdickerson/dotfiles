@@ -1,6 +1,6 @@
 import { constants } from "node:fs";
-import { open } from "node:fs/promises";
-import { resolve } from "node:path";
+import { open, realpath } from "node:fs/promises";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 import type { ToolCall } from "@earendil-works/pi-ai";
 import type { ContextEditEntry, SessionEntry } from "@earendil-works/pi-coding-agent";
 import { run } from "../lib/exec.ts";
@@ -9,15 +9,33 @@ import type { Definition, Goal, Proposal } from "./state.ts";
 
 export type Packet = { text: string; chars: number; omissions: string[]; fits: boolean };
 type Source = { ref: string; provenance: string; excerpt: string; omission?: string };
+type LineRange = { startLine: number; endLine: number };
+export type EvidenceQuery = { ref: string } & (LineRange | { startLine?: undefined; endLine?: undefined });
+export type EvidenceReader = (query: EvidenceQuery, signal?: AbortSignal) => Promise<string>;
 
-const fileExcerpt = async (ref: string, cwd: string, signal?: AbortSignal): Promise<Source> => {
+const maxExcerptChars = 5000;
+const maxReadChars = 6000;
+const maxLines = 200;
+
+const workspacePath = (cwd: string, path: string) => {
+  const absolute = resolve(cwd, path);
+  const rel = relative(cwd, absolute);
+  if (!rel || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) throw new Error("path must be inside the workspace");
+  return { absolute, rel };
+};
+
+const fileExcerpt = async (ref: string, cwd: string, signal?: AbortSignal, range?: LineRange): Promise<Source> => {
   const match = /^(.*?):L?(\d+)(?:-L?(\d+))?$/u.exec(ref);
   const path = (match?.[1] ?? ref).replace(/^@/u, "");
-  const start = Number(match?.[2] ?? 1);
-  const end = Number(match?.[3] ?? (match ? start : start + 119));
+  const start = range?.startLine ?? Number(match?.[2] ?? 1);
+  const end = range?.endLine ?? Number(match?.[3] ?? (match ? start : start + 119));
   if (start < 1 || end < start || !Number.isSafeInteger(end)) throw new Error("invalid line range");
   signal?.throwIfAborted();
-  const file = await open(resolve(cwd, path), constants.O_RDONLY | constants.O_NONBLOCK);
+  const absolute = workspacePath(cwd, path).absolute;
+  const canonical = await realpath(absolute);
+  workspacePath(await realpath(cwd), canonical);
+  signal?.throwIfAborted();
+  const file = await open(canonical, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
   try {
     const stat = await file.stat();
     if (!stat.isFile()) throw new Error("not a regular file");
@@ -29,17 +47,16 @@ const fileExcerpt = async (ref: string, cwd: string, signal?: AbortSignal): Prom
     const lines = text.split("\n");
     if (bytesRead < stat.size) lines.pop();
     if (start > lines.length) throw new Error("line range outside the readable file prefix");
-    const stop = Math.min(end, start + 199, lines.length);
-    const cut = stop < end || (!match && (stop < lines.length || bytesRead < stat.size));
+    const stop = Math.min(end, start + maxLines - 1, lines.length);
+    const cut = range || match ? stop < end : stop < lines.length || bytesRead < stat.size;
     return {
       ref,
-      provenance: `Current file ${resolve(cwd, path)}; lines ${start}-${stop}; read at ${new Date().toISOString()}`,
+      provenance: `Current file ${absolute}; lines ${start}-${stop}; read at ${new Date().toISOString()}`,
       omission: cut ? "File excerpt cut for size or end of file" : undefined,
-      excerpt:
-        lines
-          .slice(start - 1, stop)
-          .map((line, i) => `${start + i}: ${line}`)
-          .join("\n") + (cut ? "\n[File excerpt cut for size or end of file]" : ""),
+      excerpt: lines
+        .slice(start - 1, stop)
+        .map((line, i) => `${start + i}: ${line}`)
+        .join("\n"),
     };
   } finally {
     await file.close();
@@ -83,24 +100,121 @@ const toolExcerpt = (ref: string, messages: ReturnType<typeof projectBranch>): S
 };
 
 /** Resolve only explicit citations. No shell commands from the worker or judge are executed. */
-const sourceFor = async (ref: string, cwd: string, messages: ReturnType<typeof projectBranch>, signal?: AbortSignal): Promise<Source> => {
-  if (ref.startsWith("tool:") || ref.startsWith("entry:")) return toolExcerpt(ref, messages);
-  if (ref.startsWith("diff:")) {
-    const path = ref.slice(5);
-    if (!path) throw new Error("missing diff path");
-    const excerpt = await run("git", ["--no-pager", "--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "HEAD", "--", path], {
-      cwd,
-      signal,
-      timeoutMs: 5000,
-      maxBuffer: 256 * 1024,
+const sourceFor = async (
+  ref: string,
+  cwd: string,
+  messages: ReturnType<typeof projectBranch>,
+  signal?: AbortSignal,
+  range?: LineRange,
+): Promise<Source> => {
+  signal?.throwIfAborted();
+  let source: Source;
+  if (ref.startsWith("tool:") || ref.startsWith("entry:")) source = toolExcerpt(ref, messages);
+  else if (ref.startsWith("diff:")) {
+    if (ref === "diff:") throw new Error("missing diff path");
+    const { rel } = workspacePath(cwd, ref.slice(5));
+    const options = { cwd, signal, timeoutMs: 5000, maxBuffer: 256 * 1024, env: { GIT_NO_LAZY_FETCH: "1" } };
+    // Worktree diffs can apply configured clean filters even with --no-ext-diff and --no-textconv.
+    const keys = await run(
+      "git",
+      ["config", "--null", "--name-only", "--get-regexp", "^filter\\..*\\.(clean|process|required)$"],
+      options,
+    ).catch(error => {
+      if (error?.code === 1 && !error.stderr) return ""; // No matching keys.
+      throw error;
     });
-    return {
+    const filters = [...new Set(keys.split("\0").filter(Boolean))].flatMap(key => [
+      "-c",
+      `${key}=${key.endsWith(".required") ? "false" : ""}`,
+    ]);
+    const excerpt = await run(
+      "git",
+      [
+        "-c",
+        "core.fsmonitor=false",
+        ...filters,
+        "--no-pager",
+        "--literal-pathspecs",
+        "diff",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-renames",
+        "--submodule=short",
+        "--ignore-submodules=dirty",
+        "HEAD",
+        "--",
+        rel,
+      ],
+      options,
+    );
+    source = {
       ref,
-      provenance: `Current tracked worktree diff against HEAD for ${path}; includes staged and unstaged changes`,
+      provenance: `Current tracked worktree diff against HEAD for ${rel}; includes staged and unstaged changes`,
       excerpt: excerpt || "[No tracked changes against HEAD; untracked files require file references]",
     };
+  } else return fileExcerpt(ref, cwd, signal, range);
+  if (!range) return source;
+  const lines = source.excerpt.split("\n");
+  if (range.startLine > lines.length) throw new Error("line range outside the evidence output");
+  const end = Math.min(range.endLine, lines.length);
+  return {
+    ...source,
+    provenance: `${source.provenance} Excerpt lines ${range.startLine}-${end}.`,
+    excerpt: lines.slice(range.startLine - 1, end).join("\n"),
+  };
+};
+
+// Keep the provenance and truncation marker intact, including when the excerpt needs JSON escaping.
+const boundedSource = (source: Source, limit: number, criteria?: number[]) => {
+  const encode = (excerpt: string, omission = source.omission) => JSON.stringify({ ...source, criteria, excerpt, omission });
+  const full = source.excerpt.length <= limit ? encode(source.excerpt) : undefined;
+  if (full && full.length <= limit) return { text: full, omission: source.omission };
+  const omission = "Excerpt cut for size";
+  const encodePrefix = (length: number) => encode(source.excerpt.slice(0, length), omission);
+  if (encodePrefix(1).length > limit) return undefined;
+  let low = 1;
+  let high = Math.min(source.excerpt.length, limit);
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if (encodePrefix(mid).length <= limit) low = mid;
+    else high = mid - 1;
   }
-  return fileExcerpt(ref, cwd, signal);
+  return { text: encodePrefix(low), omission };
+};
+
+const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+export const evidenceReader = ({
+  proposal,
+  cwd,
+  branch,
+}: {
+  proposal: Proposal;
+  cwd: string;
+  branch: readonly SessionEntry[];
+}): EvidenceReader => {
+  const refs = new Set(proposal.evidence.flatMap(item => item.refs));
+  const messages = projectBranch(branch);
+  return async ({ ref, startLine, endLine }, signal) => {
+    if (!refs.has(ref)) throw new Error("Only references cited in the proposal may be read.");
+    const range = startLine === undefined || endLine === undefined ? undefined : { startLine, endLine };
+    if (
+      (startLine === undefined) !== (endLine === undefined) ||
+      (range &&
+        (!Number.isSafeInteger(range.startLine) ||
+          !Number.isSafeInteger(range.endLine) ||
+          range.startLine < 1 ||
+          range.endLine < range.startLine ||
+          range.endLine - range.startLine >= maxLines))
+    ) {
+      throw new Error("Specify both startLine and endLine for a range of at most 200 lines.");
+    }
+    const source = await sourceFor(ref, cwd, messages, signal, range);
+    signal?.throwIfAborted();
+    const excerpt = boundedSource(source, maxReadChars);
+    if (!excerpt) throw new Error("Evidence metadata exceeds the read limit.");
+    return excerpt.text;
+  };
 };
 
 export async function buildPacket(input: {
@@ -124,38 +238,71 @@ export async function buildPacket(input: {
     null,
     2,
   );
-  // Never silently cut requirements or criteria to make room for evidence.
-  if (header.length + 100 > maxChars) {
-    const text = "[Requirements and proposal exceed the packet limit; no judge request was made.]";
+  let text = `${header}\n\nActual cited evidence (one JSON excerpt per line):\n`;
+  const groups = proposal.evidence
+    .map(({ criterion, refs }) => ({ criterion, refs: [...new Set(refs)] }))
+    .sort((a, b) => a.criterion - b.criterion);
+  const criteriaFor = new Map<string, number[]>();
+  for (const { criterion, refs } of groups) {
+    for (const ref of refs) criteriaFor.set(ref, [...(criteriaFor.get(ref) ?? []), criterion]);
+  }
+  const included = new Map<string, { text: string; omission?: string }>();
+  const issues = new Map<string, string>();
+  const coverage = (counts: (refs: string[]) => [number, number]) =>
+    `\nEvidence coverage by criterion [criterion, cited, omitted/unresolved, partial]: ${JSON.stringify(
+      groups.map(({ criterion, refs }) => [criterion, refs.length, ...counts(refs)]),
+    )}`;
+  // Reserve the longest possible coverage footer without cutting requirements or claims.
+  const footerReserve = coverage(refs => [refs.length, refs.length]).length;
+  if (text.length + footerReserve > maxChars) {
+    text = "[Requirements and proposal exceed the packet limit; no judge request was made.]".slice(0, maxChars);
     return { text, chars: text.length, omissions: ["Requirements and worker claims exceed packet limit"], fits: false };
   }
-  let text = `${header}\n\nActual cited evidence:\n`;
-  const omissions: string[] = [];
-  const refs = [...new Set(proposal.evidence.flatMap(item => item.refs))];
+
   const messages = projectBranch(branch);
-  // Reserve space for an omission footer even when there are many references.
-  const footerReserve = 400;
-  for (const [index, ref] of refs.entries()) {
-    signal?.throwIfAborted();
-    if (text.length + footerReserve + 150 >= maxChars) {
-      omissions.push(`${refs.length - index} remaining reference(s) omitted for packet size (starting with ${ref})`);
-      break;
-    }
-    try {
-      const source = await sourceFor(ref, cwd, messages, signal);
-      if (source.omission) omissions.push(`${ref}: ${source.omission}`);
-      const available = Math.min(5000, maxChars - text.length - footerReserve - 10);
-      const serialized = JSON.stringify(source);
-      const cut = serialized.length > available;
-      if (cut) omissions.push(`${ref}: excerpt cut for size`);
-      text += `${serialized.slice(0, available)}${cut ? " [EXCERPT CUT]" : ""}\n`;
-    } catch (error) {
-      signal?.throwIfAborted();
-      omissions.push(`${ref}: unresolved (${error instanceof Error ? error.message : String(error)})`);
+  const seen = new Set<string>();
+  const cut = new Map<string, Source>();
+  // Start each round with one reference per criterion. Unused space rolls into the next round.
+  while (maxChars - text.length - footerReserve >= 320) {
+    const round = [...new Set(groups.flatMap(({ refs }) => refs.find(ref => !seen.has(ref)) ?? []))];
+    if (!round.length) break;
+    for (const [index, ref] of round.entries()) {
+      seen.add(ref);
+      try {
+        const source = await sourceFor(ref, cwd, messages, signal);
+        const available = Math.floor((maxChars - text.length - footerReserve) / (round.length - index));
+        const entry = boundedSource(source, Math.min(maxExcerptChars, available - 1), criteriaFor.get(ref));
+        if (entry) {
+          included.set(ref, entry);
+          text += `${entry.text}\n`;
+        }
+        if ((!entry || entry.omission !== source.omission) && available - 1 < maxExcerptChars) {
+          // Only the first maxExcerptChars characters could ever fit in the larger slot.
+          cut.set(ref, { ...source, excerpt: source.excerpt.slice(0, maxExcerptChars) });
+        }
+      } catch (error) {
+        signal?.throwIfAborted();
+        issues.set(ref, `unresolved (${errorText(error)})`);
+      }
     }
   }
-  const footer = `\nOmissions/unresolved references (${omissions.length}): ${JSON.stringify(omissions)}`;
-  const room = maxChars - text.length;
-  text += footer.length <= room ? footer : `${footer.slice(0, Math.max(0, room - 30))}\n[Omission list cut for size]`;
+  // If some criteria couldn't use their share, expand already considered excerpts with the remainder.
+  let remaining = maxChars - text.length - footerReserve;
+  for (const [ref, source] of cut) {
+    const previous = included.get(ref);
+    const length = previous ? previous.text.length + 1 : 0;
+    const entry = boundedSource(source, Math.min(maxExcerptChars, remaining + length - 1), criteriaFor.get(ref));
+    if (!entry || entry.text.length + 1 <= length) continue;
+    included.set(ref, entry);
+    remaining -= entry.text.length + 1 - length;
+  }
+  text = `${header}\n\nActual cited evidence (one JSON excerpt per line):\n`;
+  for (const entry of included.values()) text += `${entry.text}\n`;
+  text += coverage(refs => [refs.filter(ref => !included.has(ref)).length, refs.filter(ref => included.get(ref)?.omission).length]);
+  const omissions = [...criteriaFor.keys()].flatMap(ref => {
+    const entry = included.get(ref);
+    const issue = entry ? entry.omission : (issues.get(ref) ?? "omitted for packet size");
+    return issue ? [`${ref}: ${issue}`] : [];
+  });
   return { text, chars: text.length, omissions, fits: true };
 }

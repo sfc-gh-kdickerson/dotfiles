@@ -7,6 +7,7 @@ import { registerPolicy } from "../manual-skill-tool-policy/policy.ts";
 import { publishToolPresentation, requestQuietTranscript } from "../quiet-transcript/api.ts";
 import { publishDockProvider } from "../work-dock/api.ts";
 import { mountActivity } from "./activity-widget.ts";
+import { loadBackends } from "./backends.ts";
 import { browseSubagents, inspectSubagent } from "./browser.ts";
 import { renderSubagentCompletion } from "./completion-notice.ts";
 import { parseSubagentSettings } from "./config.ts";
@@ -81,7 +82,9 @@ export default function subagents(pi: ExtensionAPI) {
     for (const problem of problems) report(`settings.json ${problem}`);
     const loaded = loadDefinitions(piAgentDir, ctx.isProjectTrusted() ? projectRoot(ctx.cwd) : undefined);
     definitions = loaded.definitions;
-    for (const error of loaded.errors) report(error);
+    const backends = loadBackends(piAgentDir);
+    for (const error of [...loaded.errors, ...backends.errors]) report(error);
+    const launchSettings = { ...settings, backendModels: backends.choices(settings.blockedModels), claimsBackend: backends.claims };
     const instance: SubagentRuntime<ExtensionContext> = createSubagentRuntime({
       settings,
       definitions,
@@ -105,7 +108,7 @@ export default function subagents(pi: ExtensionAPI) {
           case "complete":
             pi.sendMessage(
               { customType: "subagents-complete", content: notice.content, display: true, details: notice.details },
-              { triggerTurn: true, deliverAs: "followUp" },
+              { triggerTurn: true, deliverAs: "steer" },
             );
             break;
           case "quiet":
@@ -126,6 +129,7 @@ export default function subagents(pi: ExtensionAPI) {
             transcripts: settings.transcripts,
             allowedModels: settings.allowedModels,
             blockedModels: settings.blockedModels,
+            backends,
             controls:
               (deny): ExtensionFactory =>
               childPi => {
@@ -136,7 +140,7 @@ export default function subagents(pi: ExtensionAPI) {
                   parentId: request.run.id,
                   deny,
                   canLaunch: request.run.depth < settings.maxDepth,
-                  settings,
+                  settings: launchSettings,
                   ask: request.ask,
                 });
               },
@@ -178,7 +182,7 @@ export default function subagents(pi: ExtensionAPI) {
         await instance.shutdown();
       },
     };
-    registerLaunch(settings);
+    registerLaunch(launchSettings);
   });
   pi.on("session_shutdown", async () => {
     const active = current;

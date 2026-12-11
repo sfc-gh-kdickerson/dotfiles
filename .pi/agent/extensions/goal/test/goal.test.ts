@@ -5,12 +5,17 @@ import type { ExtensionCommandContext, ExtensionToolContext, SessionEntry, Theme
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { fakeCtx, fakePi } from "../../../../tests/fake-pi.ts";
 import { COLLECT, type DockProvider } from "../../work-dock/api.ts";
+import { collectToolPresentations } from "../../quiet-transcript/api.ts";
+import { createCallRenderer } from "../../quiet-transcript/call-renderer.ts";
+import { createCallStore } from "../../quiet-transcript/call-store.ts";
+import { readConfig, toolLevel } from "../../quiet-transcript/config.ts";
 import subagents from "../../subagents/index.ts";
 import { installGoalMode } from "../index.ts";
 import type { JudgeResult, requestJudge } from "../judge.ts";
 import { STATE, BUDGET, coverageErrors, goalReminder, restoreGoal, type Goal, type GoalInput, type Snapshot } from "../state.ts";
 import { phaseLabel, renderGoal, reviewText } from "../view.ts";
 import { dockGoal } from "../../composer-layout/roles.ts";
+import { textOf } from "../../lib/text.ts";
 
 const defined = {
   action: "define" as const,
@@ -192,10 +197,70 @@ test("without a judge the proposal finishes unverified without user review", asy
   const result = await h.call(proposed);
   assert.equal(result.terminate, true);
   assert.equal(h.saved()?.phase.kind, "completed");
-  assert.deepEqual(receipt(result).split("\n").slice(0, 3), ["Goal finished", "Fix the flake; no retries.", "Review off"]);
-  assert.equal(h.widgets.get("goal"), undefined);
+  assert.match(receipt(result), /Goal Unverified[\s\S]*Goal receipt: Unverified · target: not reviewed · model: not run · review: not run · reason: Review is off/);
+  assert.match(textOf(result.content), /^Goal receipt: Unverified/);
+  assert.notEqual(h.widgets.get("goal"), undefined);
   assert.equal(h.requests.length, 0);
   assert.deepEqual(h.pi.getActiveTools(), ["read", "todo", "goal"]);
+});
+
+test("expanding a goal receipt shows each citation, and its collapsed verdict survives replay", async () => {
+  const h = harness({
+    enabled: true,
+    judge: async () => ({ outcome: "verdict", model: "test/judge", verdict: { verdict: "unverified", target: 2, needed: "Test output" } }),
+  });
+  await start(h);
+  const args = {
+    ...proposed,
+    evidence: [
+      { criterion: 2, finding: `${"Targeted test passed. ".repeat(8)}No retries were needed.`, refs: ["tool:test-call", "diff:test.ts"] },
+      proposed.evidence[0]!,
+    ],
+  };
+  await h.call(args);
+  const result = await h.call(args);
+  assert.equal(result.terminate, true);
+  const config = readConfig({ previewRows: { body: 1 } });
+  const store = createCallStore(name => toolLevel(config, name));
+  const { drawCall } = createCallRenderer(config, store.view, collectToolPresentations(h.pi.events));
+  const id = "goal-call";
+  store.restoreBranch([{ type: "message", message: { role: "assistant", content: [{ type: "toolCall", id, name: "goal" }] } }]);
+  const observation = {
+    toolCallId: id,
+    args,
+    cwd: "/project",
+    executionStarted: true,
+    isPartial: false,
+    isError: false,
+    durationMs: 2,
+  };
+  const layout = {
+    th: { fg: (_color: string, text: string) => text, bold: (text: string) => text } as Theme,
+    width: 44,
+    pad: " ",
+    keyText: () => "Ctrl+O",
+  };
+  store.observeRender("goal", observation, result);
+  const lines = drawCall(id, layout, "expanded");
+  assert.ok(lines.every(line => visibleWidth(line) <= layout.width));
+  const expanded = lines.map(line => line.replace(/^\s*[│╰]\s*/, "")).join(" ");
+  assert.match(expanded, /Not verified: Test output.*Fixed teardown ordering.*Submitted evidence/);
+  assert.match(expanded, /1\. Explain the cause.*The worker outlived its fixture.*No references cited.*2\. Run the targeted test/);
+  assert.match(expanded, /No retries were needed\..*Ref: tool:test-call.*Ref: diff:test\.ts/);
+  const collapsedLayout = { ...layout, width: 120 };
+  const collapsed = drawCall(id, collapsedLayout, "collapsed");
+  assert.equal(collapsed.length, 1);
+  assert.match(collapsed[0]!, /Unverified c2 · judge · 2\/2 · needed: Test output/);
+  assert.doesNotMatch(collapsed[0]!, /Submitted evidence|tool:test-call/);
+
+  const replayStore = createCallStore(name => toolLevel(config, name));
+  const replayRenderer = createCallRenderer(config, replayStore.view, collectToolPresentations(h.pi.events));
+  replayStore.restoreBranch([{ type: "message", message: { role: "assistant", content: [{ type: "toolCall", id, name: "goal" }] } }]);
+  replayStore.observeRender("goal", observation, { content: result.content, details: undefined });
+  assert.match(replayRenderer.drawCall(id, collapsedLayout, "collapsed")[0]!, /Unverified c2 · judge · 2\/2 · needed: Test output/);
+
+  store.observeRender("goal", observation, { ...result, details: { display: receipt(result) } });
+  assert.match(drawCall(id, layout, "expanded").join("\n"), /Criterion 1[\s\S]*Criterion 2[\s\S]*Ref: tool:test-call/);
 });
 
 test("queued instructions are delivered before a completion proposal can be reviewed", async () => {
@@ -234,10 +299,11 @@ test("judge pass finishes verified without user acceptance", async () => {
   const result = await h.call(proposed);
   assert.equal(result.terminate, true);
   assert.equal(h.requests.length, 1);
-  assert.match(JSON.stringify(result), /Goal finished · verified/);
+  assert.match(JSON.stringify(result), /Goal Verified/);
   assert.equal(h.saved()?.phase.kind, "completed");
-  assert.equal(h.widgets.get("goal"), undefined);
-  assert.equal(receipt(result).split("\n")[2], "Verified: Evidence supports the requirements");
+  assert.notEqual(h.widgets.get("goal"), undefined);
+  assert.match(receipt(result), /Goal receipt: Verified · target: all saved criteria · model: test\/judge · review: 1 · reason: Evidence supports the requirements/);
+  assert.match(textOf(result.content), /^Goal receipt: Verified/);
   assert.match(reviewText(h.saved()!.lastReview!), /Verified:/);
 });
 
@@ -254,13 +320,17 @@ for (const verdict of [
     assert.equal(h.saved()?.revisionUsed, true);
     assert.match(JSON.stringify(first.content), /Fix the flake; no retries/);
     assert.match(JSON.stringify(first.content), /ALL saved criteria/);
+    const workerText = textOf(first.content);
+    assert.match(workerText, new RegExp(`^Goal receipt: ${verdict.verdict === "fail" ? "Failed" : "Unverified"} · target: criterion ${verdict.target}`));
+    assert.match(workerText, /model: test\/judge · review: 1/);
+    assert.match(workerText, verdict.verdict === "fail" ? /reason: The patch adds retries/ : /needed: Show the targeted test output/);
     await h.call({ ...proposed, summary: "Revised patch" });
     assert.equal(h.requests.length, 2);
     assert.equal(h.saved()?.phase.kind, "completed");
     assert.match(h.requests[1]!.packet, /Revised patch/);
     assert.doesNotMatch(h.requests[1]!.packet, /The patch adds retries|Show the targeted test output/);
-    assert.equal(phaseLabel(h.saved()!), "not completed");
-    assert.equal(h.widgets.get("goal"), undefined);
+    assert.equal(phaseLabel(h.saved()!), verdict.verdict === "fail" ? "Failed" : "Unverified");
+    assert.notEqual(h.widgets.get("goal"), undefined);
     const text = reviewText(h.saved()!.lastReview!);
     assert.match(
       text,
@@ -278,11 +348,11 @@ for (const result of [
     const response = await h.call(proposed);
     assert.equal(response.terminate, true);
     assert.equal(h.saved()?.phase.kind, "completed");
-    assert.match(JSON.stringify(response), /Goal finished without verification/);
-    assert.equal(h.widgets.get("goal"), undefined);
+    assert.match(JSON.stringify(response), /Goal Unverified/);
+    assert.notEqual(h.widgets.get("goal"), undefined);
     assert.match(
-      receipt(response).split("\n")[2] ?? "",
-      result.outcome === "no_verdict" ? /Review unavailable: Request failed/ : /Review needs clarification: Which behavior is intended/,
+      textOf(response.content),
+      result.outcome === "no_verdict" ? /Goal receipt: Unverified.*reason: Request failed/ : /Goal receipt: Unverified.*needed: Which behavior is intended/,
     );
   });
 
@@ -317,18 +387,25 @@ for (const preflight of ["model", "packet", "tracking"] as const)
     await h.call(proposed);
     assert.equal(h.requests.length, 0);
     assert.equal(h.saved()?.reviews, 0);
-    assert.equal(phaseLabel(h.saved()!), "finished without verification");
+    assert.equal(phaseLabel(h.saved()!), "Unverified");
   });
 
-test("normal follow-up after completion does not reopen or alter the goal", async () => {
+test("a genuine next input clears the completed goal without reopening it", async () => {
   const h = harness();
   await start(h);
-  await h.call(proposed);
-  const completed = structuredClone(h.saved());
+  const result = await h.call(proposed);
+  assert.equal(result.terminate, true);
+  assert.notEqual(h.widgets.get("goal"), undefined);
+  await h.pi.emit("input", { source: "extension", text: "Background job completed" }, h.ctx);
+  assert.notEqual(h.widgets.get("goal"), undefined);
   await h.pi.emit("input", { source: "interactive", text: "Actually the test still fails" }, h.ctx);
+  assert.equal(h.widgets.get("goal"), undefined);
+  assert.equal(h.saved(), null);
   h.deliver("Actually the test still fails");
-  assert.deepEqual(h.saved(), completed);
   assert.equal(h.pi.messages.length, 1);
+  const replay = harness({ branch: h.branch, entries: h.entries });
+  await replay.pi.emit("session_start", {}, replay.ctx);
+  assert.equal(replay.widgets.get("goal"), undefined);
 });
 
 test("a correction invalidates a running judge; the next proposal sees delivered user changes", async () => {
@@ -379,12 +456,15 @@ test("Work Dock exposes the judge as a normal subagent and stop yields an unveri
   h.pi.events.emit(COLLECT, { add: (provider: DockProvider) => providers.push(provider) });
   const provider = providers.find(provider => provider.id === "subagents")!;
   const item = provider.snapshot()[0]!;
-  assert.equal(item.label, "Goal judge");
+  assert.equal(item.label, "Goal judge · 1/2 · test/judge");
+  const widget = h.widgets.get("goal") as (tui: unknown, theme: Theme) => { render(width: number): string[] };
+  const liveRows = widget({ terminal: { rows: 40 } }, { fg: (_color: string, text: string) => text } as Theme).render(100);
+  assert.match(liveRows[1]!, /checking completion · review 1\/2 · test\/judge/);
   await provider.kill!(item.id, h.ctx);
   assert.equal((await pending).terminate, true);
   assert.match(reviewText(h.saved()!.lastReview!), /Review unavailable: Goal review interrupted/);
-  assert.equal(phaseLabel(h.saved()!), "finished without verification");
-  assert.equal(h.widgets.get("goal"), undefined);
+  assert.equal(phaseLabel(h.saved()!), "Unverified");
+  assert.notEqual(h.widgets.get("goal"), undefined);
 });
 
 test("criteria changes require confirmation with cancellation propagated", async () => {
@@ -512,14 +592,37 @@ test("saved snapshots remain hidden and goal rows fit narrow Unicode widths", as
   const render = h.pi.entryRenderers.get(STATE)!;
   const entry = h.branch.find(entry => entry.type === "custom" && entry.customType === STATE)!;
   assert.equal(render(entry as never, { expanded: true, keyText: () => "", keyHint: () => "" }, theme), undefined);
-  const goal = { ...h.saved()!, definition: { ...defined, objective: "修复问题".repeat(30) } };
+  const long = "修复问题".repeat(30);
+  const goal = { ...h.saved()!, definition: { objective: long, verification: [long] } };
   for (const width of [0, 4, 20, 80]) assert.ok(renderGoal(goal, width, theme).every(line => visibleWidth(line) <= width));
-  assert.deepEqual(renderGoal(h.saved()!, 80, theme), ["Goal", "╰ Fix the flake without retries · active"]);
-  assert.deepEqual(
-    renderGoal({ ...goal, phase: { kind: "reviewing", proposal: proposed } }, 80, theme).map(line => line.includes("checking completion")),
-    [false, true],
-  );
+  assert.deepEqual(renderGoal({ ...goal, definition: undefined }, 80, theme), ["Goal", "╰ Fix the flake; no retries. · active"]);
+  assert.match(renderGoal({ ...goal, phase: { kind: "reviewing", proposal: proposed } }, 80, theme)[1]!, /checking completion/);
   assert.match(goalReminder(goal), /Resolve open TODO/);
+});
+
+test("goal widget previews numbered criteria within its row budget", async () => {
+  const h = harness();
+  await start(h);
+  await h.call({
+    ...defined,
+    verification: ["Explain\nthe cause", "Run the targeted test", "Check logs", "Inspect diff", "Record results"],
+  });
+  const theme = { fg: (_color: string, text: string) => text } as Theme;
+  const tui = { terminal: { rows: 40 } };
+  const create = h.widgets.get("goal") as (tui: unknown, theme: Theme) => { render(width: number): string[] };
+  const component = create(tui, theme);
+  const heading = ["Goal", "╰ Fix the flake without retries · active"];
+  assert.deepEqual(component.render(80), [
+    ...heading,
+    "  │ 1. Explain the cause",
+    "  │ 2. Run the targeted test",
+    "  │ 3. Check logs",
+    "  ╰ +2 more",
+  ]);
+  tui.terminal.rows = 12;
+  assert.deepEqual(component.render(80), [...heading, "  │ 1. Explain the cause", "  ╰ +4 more"]);
+  tui.terminal.rows = 7;
+  assert.deepEqual(component.render(80), heading);
 });
 
 test("goal heading and rail use the shared widget theme colors", async () => {
@@ -538,20 +641,28 @@ test("goal heading and rail use the shared widget theme colors", async () => {
   assert.ok(colors.some(([color, text]) => color === "muted" && text === "active"));
 });
 
-test("finished goals leave the widget and stay hidden on session replay", async () => {
+test("completed goals keep their receipt in the widget and on session replay", async () => {
   const h = harness();
   await start(h);
   const theme = { fg: (_color: string, text: string) => text } as Theme;
   const create = h.widgets.get("goal") as (_tui: unknown, theme: Theme) => { render(width: number): string[] };
-  const component = create({}, theme);
+  const component = create({ terminal: { rows: 40 } }, theme);
   assert.equal(Reflect.get(component, dockGoal), true);
-  assert.deepEqual(component.render(80), ["Goal", "╰ Fix the flake without retries · active"]);
+  assert.deepEqual(component.render(80), [
+    "Goal",
+    "╰ Fix the flake without retries · active",
+    "  │ 1. Explain the cause",
+    "  ╰ 2. Run the targeted test",
+  ]);
   await h.call(proposed);
-  assert.equal(h.widgets.get("goal"), undefined);
-  assert.deepEqual(component.render(80), []);
-  assert.deepEqual(renderGoal(h.saved()!, 80, theme), []);
+  const completedRows = component.render(80);
+  assert.match(completedRows[1]!, /Unverified/);
+  assert.ok(completedRows.some(line => line.includes("Review is off")));
+  assert.deepEqual(renderGoal(h.saved()!, 80, theme), completedRows);
   const replay = harness({ branch: h.branch });
   await replay.pi.emit("session_start", {}, replay.ctx);
-  assert.equal(replay.widgets.get("goal"), undefined);
+  assert.notEqual(replay.widgets.get("goal"), undefined);
+  const replayWidget = replay.widgets.get("goal") as (_tui: unknown, theme: Theme) => { render(width: number): string[] };
+  assert.match(replayWidget({ terminal: { rows: 40 } }, theme).render(80)[1]!, /Unverified/);
   assert.equal(replay.pi.messages.length, 0);
 });

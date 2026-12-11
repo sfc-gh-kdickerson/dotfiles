@@ -57,10 +57,15 @@ export const thoughtRow = (ctx: SummaryContext, d: Draw, text: string, indent: s
   return fit(d, `${indent}${th.fg("thinkingMedium", THINK_ICON)} ${th.italic(th.fg("muted", headline(text) || "thinking"))}`);
 };
 
-const bodyOf = (ctx: SummaryContext, th: Draw["th"], c: Call, maxRows: number, view: ToolBodyView): readonly string[] => {
+const bodyOf = (ctx: SummaryContext, th: Draw["th"], c: Call, maxRows: number, view: ToolBodyView, width: number): readonly string[] => {
   try {
     const call = { ...c, details: c.details };
-    const lines = ctx.toolPresentations.get(c.name)?.body?.(call, { th, maxRows, view }) ?? [];
+    const presentation = ctx.toolPresentations.get(c.name);
+    if (view === "expanded") {
+      const text = presentation?.expandedBody?.(call);
+      if (text) return wrapTextWithAnsi(text, width).map(line => th.fg("text", line));
+    }
+    const lines = presentation?.body?.(call, { th, maxRows, view }) ?? [];
     return view === "expanded" && kindOf(c.name) !== "codemode" ? lines.slice(0, maxRows) : lines;
   } catch {
     return [];
@@ -76,7 +81,8 @@ export const outputBlock = (
   view: ToolBodyView = "live",
 ): string[] => {
   const { th } = d;
-  const body = bodyOf(ctx, th, c, rows.body, view);
+  const room = Math.max(1, d.width - visibleWidth(d.pad + indent) - 2);
+  const body = bodyOf(ctx, th, c, rows.body, view, room);
   const preview = view === "live" && c.status !== "fail" ? ctx.toolPresentations.get(c.name)?.collapsedOutput : undefined;
   const kind = kindOf(c.name);
   const searchExcerpt = view === "expanded" && kind === "web_search" && c.status !== "fail";
@@ -84,7 +90,6 @@ export const outputBlock = (
   const hideOutput = view === "expanded" ? expandedLimit === 0 : !!preview && c.status !== "ok";
   const text = preview?.text ? preview.text(c.output) : c.output;
   const output = hideOutput ? "" : stripTerminalSequences(text).trimEnd().replaceAll("\t", "  ");
-  const room = Math.max(1, d.width - visibleWidth(d.pad + indent) - 2);
   const lines = output ? wrapTextWithAnsi(output, room) : [];
   const cap = kind === "read" && c.status !== "fail" ? rows.read : kind === "bash" || kind === "codemode" ? rows.short : rows.output;
   const limit = view === "expanded" ? expandedLimit : cap;

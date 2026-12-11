@@ -6,13 +6,14 @@ import { Value } from "typebox/value";
 import { onQueuedUserInput } from "../composer/api.ts";
 import { readSettings } from "../lib/settings.ts";
 import { inline, multiline, textOf } from "../lib/text.ts";
+import { publishToolPresentation } from "../quiet-transcript/api.ts";
 import { requestSubagentTracking, type TrackedRun } from "../subagents/tracking.ts";
 import { dockGoal } from "../composer-layout/roles.ts";
 import { goalSettings } from "./config.ts";
 import { hasRunningWork, openTodos, todoText } from "./activity.ts";
 import { requestJudge, resolveJudgeModel, type JudgeResult } from "./judge.ts";
 import { createJudgeDisplay } from "./judge-display.ts";
-import { buildPacket } from "./packet.ts";
+import { buildPacket, evidenceReader } from "./packet.ts";
 import {
   STATE,
   BUDGET,
@@ -29,10 +30,10 @@ import {
   type Review,
   type Snapshot,
 } from "./state.ts";
-import { phaseLabel, renderGoal, reviewText } from "./view.ts";
+import { expandedProposalText, goalReceipt, phaseLabel, receiptText, renderGoal, reviewText } from "./view.ts";
 
 const NOTICE = "goal-notice";
-type ToolDetails = { display: string };
+type ToolDetails = { display: string; verification?: readonly string[] };
 type Dependencies = { judge: typeof requestJudge; packet: typeof buildPacket };
 
 /** Goal state is durable; reminders enter the conversation only at idle boundaries. */
@@ -44,11 +45,11 @@ export function installGoalMode(pi: ExtensionAPI, dependencies: Partial<Dependen
   let running: AbortController | undefined;
   const widget = (ctx: ExtensionContext) => {
     if (!ctx.hasUI) return;
-    if (!goal || goal.phase.kind === "completed") ctx.ui.setWidget("goal", undefined);
+    if (!goal) ctx.ui.setWidget("goal", undefined);
     else if (ctx.mode === "tui")
-      ctx.ui.setWidget("goal", (_tui, theme) => ({
+      ctx.ui.setWidget("goal", (tui, theme) => ({
         [dockGoal]: true as const,
-        render: width => (goal ? renderGoal(goal, width, theme) : []),
+        render: width => (goal ? renderGoal(goal, width, theme, Math.floor(tui.terminal.rows / 3)) : []),
         invalidate() {},
       }));
     else ctx.ui.setWidget("goal", [`Goal · ${inline(goal.definition?.objective ?? goal.originalRequest)} · ${phaseLabel(goal)}`]);
@@ -69,8 +70,19 @@ export function installGoalMode(pi: ExtensionAPI, dependencies: Partial<Dependen
     goal = restoreGoal(ctx.sessionManager.getBranch(), ctx.sessionManager.getEntries());
     widget(ctx);
   };
+  const clearCompleted = (ctx: ExtensionContext) => {
+    if (goal?.phase.kind !== "completed") return;
+    goal = null;
+    generation++;
+    pi.appendEntry(STATE, { version: 1, goal: null } satisfies Snapshot);
+    widget(ctx);
+  };
   const invalidate = (ctx: ExtensionContext) => {
-    if (!goal || goal.phase.kind === "completed") return;
+    if (!goal) return;
+    if (goal.phase.kind === "completed") {
+      clearCompleted(ctx);
+      return;
+    }
     running?.abort();
     save({ ...goal, lastReview: undefined, phase: { kind: "active" } }, ctx);
   };
@@ -166,6 +178,27 @@ export function installGoalMode(pi: ExtensionAPI, dependencies: Partial<Dependen
     },
   });
 
+  publishToolPresentation(pi.events, "goal", {
+    collapsedReceipt: ({ output, status }) => {
+      if (status !== "ok") return undefined;
+      const line = output.split(/\r?\n/, 1)[0] ?? "";
+      const match = line.match(/^Goal receipt: (Verified|Failed|Unverified) · target: (.*?) · model: (.*?) · review: (.*?) · (reason|needed): (.*)$/);
+      if (!match) return undefined;
+      const [, verdict, target, model, review, detailLabel, detail] = match;
+      if (target === "not reviewed") return inline(`${verdict} · ${detail}`);
+      const criterion = /^criterion (\d+)/.exec(target!)?.[1];
+      const shortTarget = criterion ? ` c${criterion}` : target === "original request" ? " · original request" : "";
+      const shortModel = model!.split("/").at(-1);
+      const round = /^\d+$/.test(review!) ? ` · ${review}/2` : "";
+      return inline(`${verdict}${shortTarget} · ${shortModel}${round} · ${detailLabel}: ${detail}`);
+    },
+    expandedBody: ({ args, details, output, status }) => {
+      if (status !== "ok") return undefined;
+      const receipt = details as ToolDetails | undefined;
+      return expandedProposalText(args, receipt?.display ?? output, receipt?.verification);
+    },
+  });
+
   pi.registerTool({
     name: "goal",
     label: "Goal",
@@ -177,9 +210,9 @@ export function installGoalMode(pi: ExtensionAPI, dependencies: Partial<Dependen
     promptSnippet: "Record goal criteria or submit completion evidence for optional verification",
     parameters: goalToolSchema,
     async execute(toolCallId, input, signal, onUpdate, ctx): Promise<AgentToolResult<ToolDetails>> {
-      const result = (text: string, display = text, terminate = false): AgentToolResult<ToolDetails> => ({
+      const result = (text: string, display = text, terminate = false, verification?: readonly string[]): AgentToolResult<ToolDetails> => ({
         content: [{ type: "text", text }],
-        details: { display },
+        details: { display, ...(verification ? { verification } : {}) },
         ...(terminate ? { terminate: true } : {}),
       });
       if (!Value.Check(goalInputSchema, input))
@@ -210,6 +243,7 @@ export function installGoalMode(pi: ExtensionAPI, dependencies: Partial<Dependen
       }
       if (!goal.definition)
         return result("Define the objective and verification criteria with goal action define before proposing completion.");
+      const { verification } = goal.definition;
       const currentAssistant = ctx.sessionManager
         .getBranch()
         .findLast(entry => entry.type === "message" && entry.message.role === "assistant");
@@ -234,6 +268,7 @@ ${goalReminder(goal)}`);
       const config = readSettings(pi, goalSettings, ctx).judge;
       let review: Review = { result: { outcome: "disabled" }, packetChars: 0, omissions: [] };
       if (config.enabled && goal.reviews < 2) {
+        const reviewIndex = goal.reviews + 1;
         const controller = new AbortController();
         let combined = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
         const selected = resolveJudgeModel(config.model, ctx);
@@ -247,11 +282,12 @@ ${goalReminder(goal)}`);
         let display: ReturnType<typeof createJudgeDisplay> | undefined;
         try {
           if (!selected) throw new Error("Configure goal.judge.model with an available, unambiguous provider/model ID.");
+          const branch = ctx.sessionManager.getBranch();
           const packet = await packetFor({
             goal: { ...goal, definition: goal.definition! },
             proposal,
             cwd: ctx.cwd,
-            branch: ctx.sessionManager.getBranch(),
+            branch,
             maxChars: config.maxPacketChars,
             signal: combined,
           });
@@ -268,7 +304,7 @@ ${goalReminder(goal)}`);
             const tracking = requestSubagentTracking(pi.events);
             if (!tracking) throw new Error("Goal judge requires the subagents extension for its display.");
             tracked = tracking.track({
-              label: "Goal judge",
+              label: `Goal judge · ${reviewIndex}/2 · ${model ?? "model unavailable"}`,
               definition: "goal-judge",
               task: "Review the current goal completion proposal.",
               cwd: ctx.cwd,
@@ -294,11 +330,14 @@ ${goalReminder(goal)}`);
               packet: packet.text,
               signal: combined,
               criterionCount: goal.definition!.verification.length,
+              readEvidence: evidenceReader({ proposal, cwd: ctx.cwd, branch }),
               onEvent: event => display?.observe(event),
+              onToolStart: call => display?.toolStart(call),
+              onToolResult: toolResult => display?.toolResult(toolResult),
             });
           } else judged = { outcome: "no_verdict", reason: "Requirements and proposal exceed the judge packet limit.", model };
           if (combined.aborted)
-            judged = { outcome: "no_verdict", reason: "Goal review interrupted.", model: judged.model, usage: judged.usage };
+            judged = { outcome: "no_verdict", reason: "Goal review interrupted.", model: judged.model, usage: judged.usage, activity: judged.activity };
         } catch (error) {
           judged = {
             outcome: "no_verdict",
@@ -327,28 +366,37 @@ ${goalReminder(goal)}`);
         ) {
           debit("revision");
           save({ ...goal, lastReview: review, revisionUsed: true, phase: { kind: "active" } }, ctx);
+          const receipt = receiptText(goalReceipt(review, goal.reviews, verification));
           return {
             ...result(
-              `Address this specific gap, then propose completion again against ALL saved criteria.\n${reviewText(review)}\n\n${goalReminder(goal)}`,
+              `${receipt}\n\nAddress this specific gap, then propose completion again against ALL saved criteria.\n${reviewText(review)}\n\n${goalReminder(goal)}`,
+              undefined,
+              false,
+              verification,
             ),
             usage: judged.usage,
           };
         }
       } else if (config.enabled) review.result = { outcome: "no_verdict", reason: "The goal's two-review limit has been reached." };
       save({ ...goal, lastReview: review, phase: { kind: "completed", proposal, review } }, ctx);
+      const receipt = receiptText(goalReceipt(review, goal.reviews || undefined, verification));
       return {
         ...result(
-          `Goal ${phaseLabel(goal!)}.${review.result.outcome === "disabled" ? " Review off." : ""} Stop here.`,
-          `Goal ${phaseLabel(goal!)}\n${inline(goal!.originalRequest)}\n${reviewText(review)}\n\n${proposal.summary}`,
+          `${receipt}\n\nGoal ${phaseLabel(goal)}. Stop here.`,
+          `Goal ${phaseLabel(goal)}\n${inline(goal.originalRequest)}\n${receipt}\n${reviewText(review)}\n\n${proposal.summary}`,
           true,
+          verification,
         ),
         ...(review.result.outcome !== "disabled" ? { usage: review.result.usage } : {}),
       };
     },
     renderCall: (args, theme) => new Text(theme.fg("toolTitle", `Goal · ${inline(args.action)}`), 0, 0),
-    renderResult: (result, { expanded, isPartial }, theme) => {
+    renderResult: (result, { expanded, isPartial }, theme, context) => {
       const text = result.details?.display ?? textOf(result.content, "\n");
-      return new Text(theme.fg(isPartial ? "muted" : "text", multiline(expanded ? text : text.split("\n").slice(0, 3).join("\n"))), 0, 0);
+      const evidence =
+        expanded && !isPartial && !context.isError ? expandedProposalText(context.args, text, result.details?.verification) : undefined;
+      const display = expanded ? (evidence ?? text) : text.split("\n").slice(0, 3).join("\n");
+      return new Text(theme.fg(isPartial ? "muted" : "text", multiline(display)), 0, 0);
     },
   });
 }

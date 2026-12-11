@@ -1,4 +1,4 @@
-import type { Api, AssistantMessageEvent, Model } from "@earendil-works/pi-ai";
+import type { Api, AssistantMessageEvent, Model, ToolCall, ToolResultMessage } from "@earendil-works/pi-ai";
 import { estimateTokens, type AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import type { Activity } from "../subagents/registry.ts";
 import type { TranscriptSource } from "../subagents/transcript-view.ts";
@@ -20,9 +20,27 @@ export const createJudgeDisplay = ({
   const listeners = new Set<(event: AgentSessionEvent) => void>();
   let streaming: Extract<(typeof messages)[number], { role: "assistant" }> | undefined;
   let active = true;
+  let completedOutput = 0;
+  let pendingRead: ToolCall | undefined;
   let activity: Activity = { status: "reviewing", output: [], model: `${model.provider}/${model.id}` };
   const emit = (event: AgentSessionEvent) => {
     for (const listener of listeners) listener(event);
+  };
+  const toolStart = (call: ToolCall) => {
+    if (!active) return;
+    pendingRead = call;
+    const at = performance.now();
+    activity = { ...activity, activeTools: [{ name: call.name, startedAt: at }], progress: { at, detail: `judge started ${call.name}` } };
+    emit({ type: "tool_execution_start", toolCallId: call.id, toolName: call.name, args: call.arguments });
+    update(activity);
+  };
+  const toolResult = (result: ToolResultMessage) => {
+    if (!active) return;
+    pendingRead = undefined;
+    messages.push(result);
+    activity = { ...activity, activeTools: [], progress: { at: performance.now(), detail: `judge finished ${result.toolName}` } };
+    emit({ type: "tool_execution_end", toolCallId: result.toolCallId, toolName: result.toolName, result, isError: result.isError });
+    update(activity);
   };
   const transcript: TranscriptSource = {
     messages: () => messages,
@@ -41,6 +59,8 @@ export const createJudgeDisplay = ({
   return {
     transcript,
     activity: () => activity,
+    toolStart,
+    toolResult,
     observe(event: AssistantMessageEvent) {
       if (!active) return;
       const finished = event.type === "done" || event.type === "error";
@@ -54,12 +74,14 @@ export const createJudgeDisplay = ({
       } else emit({ type: "message_update", message, assistantMessageEvent: event });
       const text = contentText(message.content);
       const reported = message.usage.output;
+      const outputTokens = { count: completedOutput + (reported || estimateTokens(message)), estimated: !reported };
+      if (finished) completedOutput += reported;
       activity = {
         ...activity,
         output: text ? previewLines(text) : activity.output,
-        outputTokens: { count: reported || estimateTokens(message), estimated: !reported },
-        turns: finished ? 1 : 0,
-        progress: { at: performance.now(), detail: finished ? "judge completed its response" : "judge streamed a response" },
+        outputTokens,
+        turns: (activity.turns ?? 0) + (finished ? 1 : 0),
+        progress: { at: performance.now(), detail: finished ? "judge completed a response" : "judge streamed a response" },
         ...(text ? { lastOutputAt: performance.now() } : {}),
         ...(finished
           ? {
@@ -75,15 +97,23 @@ export const createJudgeDisplay = ({
     },
     finish(text: string, isError: boolean) {
       if (!active) return;
-      const response = messages.findLast(message => message.role === "assistant");
-      if (response?.role === "assistant")
-        for (const call of response.content) {
-          if (call.type !== "toolCall") continue;
-          const result = { content: [{ type: "text" as const, text }], isError };
-          emit({ type: "tool_execution_start", toolCallId: call.id, toolName: call.name, args: call.arguments });
-          messages.push({ role: "toolResult", toolCallId: call.id, toolName: call.name, ...result, timestamp: Date.now() });
-          emit({ type: "tool_execution_end", toolCallId: call.id, toolName: call.name, result, isError });
-        }
+      const response = messages.at(-1);
+      const call =
+        pendingRead ??
+        (response?.role === "assistant"
+          ? response.content.find(part => part.type === "toolCall" && part.name === "submit_goal_verdict")
+          : undefined);
+      if (call?.type === "toolCall") {
+        if (!pendingRead) toolStart(call);
+        toolResult({
+          role: "toolResult",
+          toolCallId: call.id,
+          toolName: call.name,
+          content: [{ type: "text", text }],
+          isError,
+          timestamp: Date.now(),
+        });
+      }
       active = false;
       streaming = undefined;
       activity = { ...activity, status: isError ? "no verdict" : "reviewed", output: previewLines(text) };

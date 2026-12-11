@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtemp, writeFile, mkdir, rm } from "node:fs/promises";
+import { access, mkdtemp, writeFile, mkdir, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import { run } from "../../lib/exec.ts";
-import { buildPacket } from "../packet.ts";
+import { buildPacket, evidenceReader } from "../packet.ts";
 import type { Definition, Goal, Proposal } from "../state.ts";
 
 const goal: Goal & { definition: Definition } = {
@@ -162,6 +162,107 @@ test("diff refs show staged and unstaged changes without treating paths as optio
     assert.match(result.text, /\+current/);
     assert.deepEqual(result.omissions, []);
   }));
+
+test("tracked evidence diffs do not run worktree clean filters", async () =>
+  temp(async cwd => {
+    const git = (args: string[]) => run("git", args, { cwd, timeoutMs: 5000 });
+    await git(["init", "-q"]);
+    await writeFile(join(cwd, ".gitattributes"), "fix.ts filter=evidence-test\n");
+    await writeFile(join(cwd, "fix.ts"), "original\n");
+    await git(["add", ".gitattributes", "fix.ts"]);
+    await git([
+      "-c",
+      "core.hooksPath=/dev/null",
+      "-c",
+      "user.name=Goal Test",
+      "-c",
+      "user.email=test@example.com",
+      "commit",
+      "-qm",
+      "fixture",
+    ]);
+    await git(["config", "filter.evidence-test.clean", "touch filter-ran; cat"]);
+    await writeFile(join(cwd, "fix.ts"), "current\n");
+    const result = await packet(cwd, ["diff:fix.ts"]);
+    assert.match(result.text, /\+current/);
+    assert.deepEqual(result.omissions, []);
+    await assert.rejects(access(join(cwd, "filter-ran")), { code: "ENOENT" });
+  }));
+
+test("a citation-heavy criterion cannot crowd out the other criteria by going first", async () =>
+  temp(async cwd => {
+    const verification = ["Routing", "Settings", "Behavior", "Tests"];
+    const evidence = await Promise.all(
+      [4, 5, 14, 3].map(async (count, index) => {
+        const criterion = index + 1;
+        const refs = await Promise.all(
+          Array.from({ length: count }, async (_, part) => {
+            const path = `evidence-${criterion}-${part}.txt`;
+            await writeFile(join(cwd, path), `criterion=${criterion}\n${"e".repeat(4800)}\n`);
+            return path;
+          }),
+        );
+        return { criterion, finding: verification[index]!, refs };
+      }),
+    );
+    const shared = evidence[0]!.refs[0]!;
+    evidence[3]!.refs.unshift(shared);
+    for (const groups of [evidence, [evidence[2]!, evidence[0]!, evidence[1]!, evidence[3]!]]) {
+      const result = await buildPacket({
+        goal: { ...goal, definition: { ...goal.definition, verification } },
+        proposal: { ...proposal, evidence: groups },
+        cwd,
+        branch: [],
+        maxChars: 24_000,
+      });
+      assert.ok(result.chars <= 24_000);
+      const actual = result.text.split("\n\nActual cited evidence (one JSON excerpt per line):\n")[1]!;
+      const excerpts = actual
+        .split("\n")
+        .filter(line => line.startsWith('{"ref":'))
+        .map(line => JSON.parse(line));
+      for (const criterion of [1, 2, 3, 4]) assert.ok(excerpts.some(excerpt => excerpt.criteria.includes(criterion)));
+      const sharedExcerpts = excerpts.filter(excerpt => excerpt.ref === shared);
+      assert.equal(sharedExcerpts.length, 1);
+      assert.deepEqual(sharedExcerpts[0].criteria, [1, 4]);
+      assert.match(actual, /Evidence coverage by criterion/);
+      assert.ok(result.omissions.length > 0);
+    }
+  }));
+
+test("on-demand evidence opens only cited refs and ranges, inside the workspace", async () =>
+  temp(async outside =>
+    temp(async cwd => {
+      const secret = join(outside, "outside.txt");
+      await writeFile(secret, "outside");
+      await symlink(secret, join(cwd, "escape.txt"));
+      await writeFile(join(cwd, "fix.ts"), "first\nsecond\nthird");
+      const refs = ["fix.ts:1", secret, "../outside.txt", "escape.txt", "entry:prior-verdict"];
+      const branch: SessionEntry[] = [
+        {
+          type: "message",
+          id: "prior-verdict",
+          parentId: null,
+          timestamp: "2026-01-01T00:00:00Z",
+          message: {
+            role: "toolResult",
+            toolName: "goal",
+            toolCallId: "goal-1",
+            content: [{ type: "text", text: "passed" }],
+            isError: false,
+            timestamp: 1,
+          },
+        },
+      ];
+      const read = evidenceReader({ proposal: { ...proposal, evidence: [{ ...proposal.evidence[0]!, refs }] }, cwd, branch });
+      const result = JSON.parse(await read({ ref: "fix.ts:1", startLine: 2, endLine: 3 }));
+      assert.equal(result.excerpt, "2: second\n3: third");
+      await assert.rejects(read({ ref: "fix.ts" }), /only references cited/i);
+      for (const ref of [secret, "../outside.txt", "escape.txt"]) await assert.rejects(read({ ref }), /inside the workspace/);
+      await assert.rejects(read({ ref: "fix.ts:1", startLine: 1, endLine: 201 }), /at most 200 lines/);
+      await assert.rejects(read({ ref: "entry:prior-verdict" }), /not evidence/);
+    }),
+  ));
 
 test("unresolved and truncated evidence is marked and the packet stays bounded", async () =>
   temp(async cwd => {

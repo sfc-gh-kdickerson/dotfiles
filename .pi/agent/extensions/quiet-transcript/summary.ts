@@ -102,6 +102,20 @@ export const customSummary = (ctx: SummaryContext, c: Call): string | undefined 
   }
 };
 
+const collapsedReceipt = (ctx: SummaryContext, c: Call): string | undefined => {
+  try {
+    const receipt = ctx.toolPresentations.get(c.name)?.collapsedReceipt?.({
+      args: c.args,
+      details: c.details,
+      status: c.status,
+      output: c.output,
+    });
+    return typeof receipt === "string" ? cleanNotificationField(receipt) : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
 export const defaultSummary = (ctx: SummaryContext, c: Call): string => {
   const a = c.args;
   const path = str(a.path) ?? str(a.file_path);
@@ -227,8 +241,15 @@ const toolChips = (ctx: SummaryContext, th: Draw["th"], group: readonly Call[]):
     const [icon] = callStyle(ctx, call);
     const skill = k === "skill" && n === 1 ? skillName(ctx, call) : undefined;
     const label = toolLabel(ctx, call, skill ? `skill: ${skill}` : k === "ask_user_question" ? "ask" : k);
-    const nested = group.filter(c => groupKey(ctx, c) === groupKey(ctx, call)).flatMap(c => nestedCalls(ctx, c));
-    return summaryTitle(th, icon, label) + (n > 1 ? summaryCount(th, n) : "") + th.fg("dim", nestedLabel(nestedCounts(nested)));
+    const calls = group.filter(c => groupKey(ctx, c) === groupKey(ctx, call));
+    const nested = calls.flatMap(c => nestedCalls(ctx, c));
+    const receipt = calls.map(c => collapsedReceipt(ctx, c)).filter(Boolean).at(-1);
+    return (
+      summaryTitle(th, icon, label) +
+      (n > 1 ? summaryCount(th, n) : "") +
+      (receipt ? th.fg("muted", `  ${receipt}`) : "") +
+      th.fg("dim", nestedLabel(nestedCounts(nested)))
+    );
   });
 };
 
@@ -351,6 +372,7 @@ const groupedSummary = (ctx: SummaryContext, d: Draw, group: readonly Call[]): s
     const title = summaryTitle(th, icon, label);
     const nested = calls.flatMap(c => nestedCalls(ctx, c));
     const counts = nestedCounts(nested);
+    const receipt = calls.map(c => collapsedReceipt(ctx, c)).filter(Boolean).at(-1);
     const inlineTitle = title + th.fg("dim", nestedLabel(counts));
     const failures = calls.filter(c => c.status === "fail").length;
     const nestedFails = nested.filter(c => c.status === "error").length;
@@ -370,7 +392,9 @@ const groupedSummary = (ctx: SummaryContext, d: Draw, group: readonly Call[]): s
     const bodyWidth = showTime ? d.width - timeWidth - 3 : d.width;
     const head = lead + truncateToWidth(rowTitle, Math.max(0, bodyWidth - fixedWidth), "…") + tally + failure;
     const details = fitSummaryDetails(
-      singleSkill || stackNested ? [] : groupedDetails(ctx, th, kind, calls),
+      singleSkill || stackNested
+        ? []
+        : [...(receipt ? [th.fg("toolOutput", receipt)] : []), ...groupedDetails(ctx, th, kind, calls)],
       bodyWidth - visibleWidth(d.pad + head + sep(th)),
       visibleWidth,
       th.fg("borderMuted", ", "),
