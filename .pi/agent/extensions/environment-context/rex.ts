@@ -42,9 +42,9 @@ export const rexContext = (pi: ExtensionAPI, timeoutMs: () => number): ContextPr
   customType: "rex-context",
   kind: "rex",
   notice: details => (isPaneState(details) ? { status: hints[details].status, tone: hints[details].tone } : undefined),
-  async build(_ctx, shown) {
+  async build(_ctx, hasPrevious) {
     const state = await paneState(pi, timeoutMs());
-    if (state === "outside" && !shown) return;
+    if (state === "outside" && !hasPrevious) return;
     return { content: hints[state].content, details: state };
   },
 });

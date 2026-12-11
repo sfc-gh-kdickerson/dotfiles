@@ -8,6 +8,7 @@ import { rexContext } from "./rex.ts";
 export const settings = section(
   "environmentContext",
   group({
+    display: flag(true, "Show date and Rex reminders in the transcript"),
     date: group({ enabled: flag(true, "Inject the local date and timezone") }),
     rex: group({
       enabled: flag(true, "Tell the model whether it runs in a verified Rex pane"),
@@ -18,10 +19,14 @@ export const settings = section(
 
 export default function (pi: ExtensionAPI) {
   const config = (ctx?: ExtensionContext) => readSettings(pi, settings, ctx);
-  registerContextReminder(pi, dateContext, ctx => config(ctx).date.enabled);
+  const options = (provider: "date" | "rex") => (ctx: ExtensionContext) => {
+    const current = config(ctx);
+    return { enabled: current[provider].enabled, display: current.display };
+  };
+  registerContextReminder(pi, dateContext, options("date"));
   registerContextReminder(
     pi,
     rexContext(pi, () => config().rex.timeoutMs),
-    ctx => config(ctx).rex.enabled,
+    options("rex"),
   );
 }

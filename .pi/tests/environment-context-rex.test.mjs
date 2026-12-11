@@ -29,7 +29,7 @@ function harness() {
   registerContextReminder(
     pi,
     rexContext(pi, () => 1000),
-    () => true,
+    () => ({ enabled: true, display: true }),
   );
   const ctx = { sessionManager: { buildSessionProjection: () => ({ messages }) } };
   h.run = async () => {

@@ -46,6 +46,9 @@
   "cacheWarming": "idle",
   "enableInstallTelemetry": false,
   "doubleEscapeAction": "tree",
+  "environmentContext": {
+    "display": false
+  },
   "quietTranscript": {
     "collapsedView": "auto",
     "skillReads": true,

@@ -523,11 +523,9 @@ The checked-in rule grants `/skill:review` one `subagent` call with `definition:
 
 ## Context injection
 
-Both add a `<environment_context>` custom message before an agent run (and after compaction) only when its content differs from the last one in the visible history. Each shows as a one-row notice in the same style as agent, process, and PR notices; expanding it shows the injected text. They change what the model sees, not tool behavior.
-
 ### environment-context
 
-`environment-context/` (`reminder.ts` plus one provider per fact). Each provider injects a visible custom message on `before_agent_start`, and again after compaction, whenever its content differs from the last one visible in the session.
+`environment-context/` (`reminder.ts` plus one provider per fact). Each provider injects a `<environment_context>` custom message before an agent run and after compaction, whenever its content differs from the last reminder of that type in the model’s context. When display is enabled, the transcript shows a one-row notice that expands to the injected text. Set `environmentContext.display` to `false` to hide new notices without changing what the model receives.
 
 - Date (`date.ts`): the local date and timezone, and tells the model to run `date` in bash for the time. Shown as a `▸ date · <date> · <tz>` notice.
 - Rex (`rex.ts`): whether `$REX_BLOCK` identifies a verified Rex pane, an unverified one, or none. Verification runs `rex whoami --json`. Nothing is injected when there is no `REX_BLOCK` and nothing was injected earlier. Shown as a `▸ rex · pane verified|pane unverified|no pane` notice.
@@ -537,6 +535,7 @@ Both add a `<environment_context>` custom message before an agent run (and after
 
 | Key             | Default | Set here | What it does                                          |
 | --------------- | ------- | -------- | ----------------------------------------------------- |
+| `display`       | `true`  | `false`  | Show date and Rex reminders in the transcript         |
 | `date.enabled`  | `true`  | –        | Inject the local date and timezone                    |
 | `rex.enabled`   | `true`  | –        | Tell the model whether it runs in a verified Rex pane |
 | `rex.timeoutMs` | `1000`  | –        | Timeout for `rex whoami --json`                       |

@@ -3,15 +3,15 @@ import { renderTranscriptNotice, type TranscriptNotice } from "../quiet-transcri
 
 export type Reminder<D> = { readonly content: string; readonly details: D };
 
-/** One kind of environment fact, injected as a visible custom message whenever it changes. */
+/** One kind of environment fact, injected as a custom message whenever it changes. */
 export type ContextProvider<D> = {
   readonly customType: string;
   /** Notice kind shown at the start of the transcript row, e.g. `date`. */
   readonly kind: string;
   /** Transcript row for a stored reminder; undefined hides malformed entries. */
   readonly notice: (details: unknown) => Pick<TranscriptNotice, "status" | "tone" | "fields"> | undefined;
-  /** Current reminder, or undefined to inject nothing. `shown` is whether a reminder of this type is visible. */
-  readonly build: (ctx: ExtensionContext, shown: boolean) => Reminder<D> | undefined | Promise<Reminder<D> | undefined>;
+  /** Current reminder, or undefined to inject nothing. `hasPrevious` means the model still has a reminder of this type. */
+  readonly build: (ctx: ExtensionContext, hasPrevious: boolean) => Reminder<D> | undefined | Promise<Reminder<D> | undefined>;
 };
 
 const OPEN = "<environment_context>";
@@ -26,13 +26,18 @@ const unwrap = (content: unknown) =>
 
 /**
  * Register a provider: inject on `before_agent_start` and again after `session_compact` (which can run between tool
- * turns without another start). Deduplication reads visible history so reloads, resumes, branches, and compaction agree.
+ * turns without another start). Deduplication reads the session projection so reloads, resumes, branches, and compaction agree.
  * The renderer is registered even when disabled so earlier reminders still replay.
  */
-export function registerContextReminder<D>(pi: ExtensionAPI, provider: ContextProvider<D>, enabled: (ctx: ExtensionContext) => boolean) {
+export function registerContextReminder<D>(
+  pi: ExtensionAPI,
+  provider: ContextProvider<D>,
+  options: (ctx: ExtensionContext) => { enabled: boolean; display: boolean },
+) {
   const { customType } = provider;
   const next = async (ctx: ExtensionContext) => {
-    if (!enabled(ctx)) return;
+    const { enabled, display } = options(ctx);
+    if (!enabled) return;
     const previous = ctx.sessionManager
       .buildSessionProjection()
       .messages.findLast(message => message.role === "custom" && message.customType === customType && "content" in message);
@@ -40,7 +45,7 @@ export function registerContextReminder<D>(pi: ExtensionAPI, provider: ContextPr
     if (!reminder) return;
     const content = wrap(reminder.content);
     if (previous && "content" in previous && previous.content === content) return;
-    return { customType, content, display: true, details: reminder.details };
+    return { customType, content, display, details: reminder.details };
   };
 
   // Collapsed: one notice row. Expanded: the reminder text the model received.

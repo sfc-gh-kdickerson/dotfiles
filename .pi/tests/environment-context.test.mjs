@@ -16,7 +16,7 @@ const harness = () => {
       persist(message);
     },
   };
-  registerContextReminder(pi, dateContext, () => true);
+  registerContextReminder(pi, dateContext, () => ({ enabled: true, display: true }));
   const ctx = { sessionManager: { buildSessionProjection: () => ({ messages }) } };
   const run = async () => {
     const result = await handlers.get("before_agent_start")({}, ctx);
@@ -79,25 +79,58 @@ test("date context follows the local calendar and visible session history", asyn
   assert.ok(await h.run());
 });
 
-test("environment context providers switch off through settings", async () => {
+test("environment context settings control injection and transcript visibility independently", async t => {
   const { default: environmentContext } = await import("../agent/extensions/environment-context/index.ts");
+  const originalBlock = process.env.REX_BLOCK;
+  t.after(() => {
+    if (originalBlock === undefined) delete process.env.REX_BLOCK;
+    else process.env.REX_BLOCK = originalBlock;
+  });
+  process.env.REX_BLOCK = "test-pane";
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-27T12:00:00Z") });
   const handlers = [];
   const renderers = new Set();
+  const messages = [];
   const settings = { environmentContext: { date: { enabled: false }, rex: { enabled: false } } };
   environmentContext({
     on: (event, handler) => handlers.push({ event, handler }),
     registerMessageRenderer: type => renderers.add(type),
     getSettings: () => settings,
+    exec: async () => ({ code: 0, stdout: JSON.stringify({ block_id: "test-pane", session_id: "session" }) }),
+    sendMessage: (message, options) => {
+      assert.equal(options.triggerTurn, false);
+      messages.push({ role: "custom", ...message });
+    },
   });
   assert.deepEqual([...renderers], ["date-context", "rex-context"]);
-  const ctx = { sessionManager: { buildSessionProjection: () => ({ messages: [] }) } };
-  for (const { event, handler } of handlers) if (event === "before_agent_start") assert.equal(await handler({}, ctx), undefined);
+  const ctx = { sessionManager: { buildSessionProjection: () => ({ messages }) } };
+  const emit = event => Promise.all(handlers.filter(h => h.event === event).map(h => h.handler({}, ctx)));
+  assert.deepEqual(await emit("before_agent_start"), [undefined, undefined]);
+
   settings.environmentContext.date.enabled = true;
-  const results = await Promise.all(handlers.filter(h => h.event === "before_agent_start").map(h => h.handler({}, ctx)));
+  const [date, rex] = await emit("before_agent_start");
+  assert.equal(date.message.display, true);
+  assert.equal(rex, undefined);
+
+  settings.environmentContext.display = false;
+  settings.environmentContext.rex.enabled = true;
+  const injected = (await emit("before_agent_start")).map(result => result.message);
   assert.deepEqual(
-    results.map(result => result?.message.customType),
-    ["date-context", undefined],
+    injected.map(message => [message.customType, message.display]),
+    [
+      ["date-context", false],
+      ["rex-context", false],
+    ],
   );
+  assert.match(injected[0].content, /Current local date: /);
+  assert.match(injected[1].content, /Running in Rex/);
+
+  await emit("session_compact");
+  assert.deepEqual(
+    messages,
+    injected.map(message => ({ role: "custom", ...message })),
+  );
+  assert.deepEqual(await emit("before_agent_start"), [undefined, undefined]);
 });
 
 test("an expanded context reminder shows the text the model received", async () => {
