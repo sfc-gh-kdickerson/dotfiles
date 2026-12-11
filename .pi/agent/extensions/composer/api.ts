@@ -4,6 +4,7 @@ import { getComposer, type Composer } from "./focus.ts";
 const COLLECT = "kaleb:composer:v1:collect";
 const HOST = "kaleb:composer:v1:host";
 const MODE = "kaleb:composer:v1:mode-reader";
+const QUEUED_USER_INPUT = "kaleb:composer:v1:queued-user-input";
 const WIDGET = "composer-decorators";
 
 type Dispose = () => void;
@@ -89,6 +90,14 @@ export const publishComposerDecorator = (pi: ExtensionAPI, decorator: ComposerDe
   });
   installHost(pi);
 };
+
+/** Notify before forwarding queued user text through Pi's extension-input path. */
+export const publishQueuedUserInput = (pi: ExtensionAPI, text: string): void => pi.events.emit(QUEUED_USER_INPUT, text);
+
+export const onQueuedUserInput = (pi: ExtensionAPI, listener: (text: string) => void) =>
+  pi.events.on(QUEUED_USER_INPUT, text => {
+    if (typeof text === "string") listener(text);
+  });
 
 export const onComposerModeReader = (pi: ExtensionAPI, listener: (read: ModeReader | undefined) => void) =>
   pi.events.on(MODE, read => listener(typeof read === "function" ? () => String(read() ?? "").trim() : undefined));

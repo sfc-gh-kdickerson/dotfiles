@@ -7,6 +7,8 @@ export type RunInfo = {
   parentId?: RunId;
   depth: number;
   background: boolean;
+  /** Controlled by its owning extension rather than a steerable child agent. */
+  managed?: true;
   definition: string;
   label: string;
   task: string;
@@ -64,6 +66,7 @@ const info = ({
   parentId,
   depth,
   background,
+  managed,
   definition,
   label,
   task,
@@ -76,6 +79,7 @@ const info = ({
   parentId,
   depth,
   background,
+  ...(managed ? { managed } : {}),
   definition,
   label,
   task,
@@ -123,7 +127,7 @@ export const createRunRegistry = <Session>({
   };
   const requireSlot = () => {
     if (closed) throw new Error("The subagent registry is closed");
-    const occupied = Array.from(runs.values()).filter(isLive);
+    const occupied = Array.from(runs.values()).filter(run => isLive(run) && !run.managed);
     if (occupied.length >= maxLiveRuns) {
       const held = occupied.map(run => `${run.id} · ${singleLine(run.label)} · ${run.state}`);
       throw new Error(`All ${maxLiveRuns} subagent slots are occupied:\n${held.join("\n")}`);
@@ -174,7 +178,8 @@ export const createRunRegistry = <Session>({
       };
     },
     start(input: Omit<RunInfo, "id" | "depth">) {
-      requireSlot();
+      if (closed) throw new Error("The subagent registry is closed");
+      if (!input.managed) requireSlot();
       const parent = input.parentId !== undefined ? runs.get(input.parentId) : undefined;
       if (input.parentId !== undefined && (!parent || parent.state !== "running")) {
         throw new Error("Only a running subagent can start a child");
@@ -251,6 +256,7 @@ export const createRunRegistry = <Session>({
     },
     resume(id: string, parentId?: RunId) {
       const previous = requireOwned(id, parentId);
+      if (previous.managed) throw new Error("This run is controlled by its owning extension and cannot be resumed");
       if (previous.state !== "done") throw new Error("Only a completed run can be resumed");
       requireSlot();
       const { result: _result, ...rest } = previous;

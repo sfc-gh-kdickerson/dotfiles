@@ -7,6 +7,7 @@ import { createRunRegistry, isLive, type Activity, type Attempt, type Outcome, t
 import { describeQuietRun, describeRunStatus, resultStats, withPartial } from "./status.ts";
 import { singleLine } from "./text.ts";
 import type { TranscriptSource } from "./transcript-view.ts";
+import type { TrackedRequest, TrackedRun } from "./tracking.ts";
 import type { SupervisorAnswer, SupervisorQuestion } from "./supervisor-notice.ts";
 
 export type ChildSession = {
@@ -167,6 +168,37 @@ export const createSubagentRuntime = <Context>(options: {
   };
   return {
     registry,
+    track({ activity: initial, transcript, ...input }: TrackedRequest): TrackedRun {
+      const run = registry.start({ ...input, managed: true, background: false });
+      let activity = initial;
+      const controlled = async (): Promise<never> => {
+        throw new Error("This run is controlled by its owning extension");
+      };
+      registry.attach(
+        run.id,
+        run.attempt,
+        {
+          prompt: controlled,
+          steer: controlled,
+          activity: () => activity,
+          lastReply: () => activity.output.join("\n"),
+          transcript,
+          dispose: async () => {},
+        },
+        activity,
+      );
+      return {
+        id: run.id,
+        signal: run.attempt.controller.signal,
+        update(next) {
+          activity = next;
+          registry.update(run.id, run.attempt, next);
+        },
+        finish(outcome) {
+          registry.complete(run.id, run.attempt, outcome);
+        },
+      };
+    },
     launch(
       input: Launch,
       owner: { context: Context; parentId?: string; deny?: Denials; approved?: boolean },
@@ -207,6 +239,7 @@ export const createSubagentRuntime = <Context>(options: {
     async message(id: string, message: string, parentId?: string, signal?: AbortSignal): Promise<ToolResponse> {
       required(message, "message");
       const previous = registry.own(id, parentId);
+      if (previous.managed) throw new Error("This run is controlled by its owning extension and cannot be steered or resumed");
       if (previous.state === "running") {
         await previous.session.steer(message);
         return { text: `Steered ${previous.label}`, id, data: { id, label: previous.label } };

@@ -28,6 +28,7 @@ Local extensions for Pi. Stow links `.pi/agent` to `~/.pi/agent`, so these load 
 | [stock](#stock)                             | Footer & status   | `/stock` intraday chart widget                                           |
 | [work-dock](#work-dock)                     | Dock & subagents  | Shared roster of live subagents and processes below the composer         |
 | [subagents](#subagents)                     | Dock & subagents  | Delegate to subagents; `/subagents` browser; activity widget             |
+| [goal](#goal)                               | Review & files    | Opt-in goals, idle reminders, and optional judge verification              |
 | [review](#review)                           | Review & files    | Local web dashboard: context usage, code and Markdown review             |
 | [session-files](#session-files)             | Review & files    | `/changed` opens the current worktree in Neovim Diffview                 |
 | [session-prs](#session-prs)                 | Review & files    | `pr` tool, PR status widget, `/prs`                                      |
@@ -217,7 +218,7 @@ Several of these attach through the shared decorator host in `composer/api.ts`; 
 
 ### composer-layout
 
-`composer-layout.ts` + `composer-layout/` (`roles.ts`, `dock-spacing.ts`, `header-fill.ts`). Lays out widgets above the composer in shared slots (`dockActivity`, `dockTurnSummary`, `dockQueue`) and moves Pi's live working line into that dock. A `HEADER_FILL` row (the dashboard header ends with one) expands to the screen's spare rows, so a short conversation keeps the composer at the bottom. TUI only. Patches sibling render functions; a zero-row widget under the editor is how it finds them. Used by subagents, work-dock processes, turn-summary, and the composer queue.
+`composer-layout.ts` + `composer-layout/` (`roles.ts`, `dock-spacing.ts`, `header-fill.ts`). Lays out widgets above the composer in shared slots (`dockGoal`, `dockActivity`, `dockTurnSummary`, `dockWorking`, `dockQueue`) and moves Pi's live working line into that dock. Goal comes before TODOs and other reference widgets, followed by background activity, then the turn summary, working line, and queued input. A `HEADER_FILL` row (the dashboard header ends with one) expands to the screen's spare rows, so a short conversation keeps the composer at the bottom. TUI only. Patches sibling render functions; a zero-row widget under the editor is how it finds them. Used by subagents, work-dock processes, turn-summary, and the composer queue.
 
 - Disable: delete `composer-layout.ts` (widgets then stack in Pi's default order). Delete `composer-layout/` only if you also remove everything that imports `roles.ts`.
 
@@ -434,7 +435,7 @@ The checked-in rule grants `/skill:review` one `subagent` call with `definition:
 | `blockedModels`                      | `[]`        | –        | Models subagents may not run on; a launch naming one, or inheriting one from the parent, fails with the entry's message                          |
 | `maxDepth`                           | `2`         | –        | Deepest nesting of subagents; the main session is depth 0                                                                                        |
 | `quietAfterSeconds`                  | `300`       | –        | Integer seconds without observable progress before reporting a run as quiet; 0 disables; maximum 2,147,483                                       |
-| `maxLiveRuns`                        | `4`         | –        | Live runs across the session, including waiting and nested runs                                                                                  |
+| `maxLiveRuns`                        | `4`         | –        | Live child sessions across the session, including waiting and nested runs                                                                        |
 | `maxRetainedRuns`                    | `20`        | –        | Finished runs kept for inspection and follow-up messages; older ones are dropped                                                                 |
 | `transcripts`                        | `"persist"` | –        | Where child sessions live: persisted beside the parent session's file, or in memory only (always in memory when the parent session is not saved) |
 | `activityWidget.maxRuns`             | `3`         | –        | Most runs listed in the activity widget                                                                                                          |
@@ -459,6 +460,33 @@ The checked-in rule grants `/skill:review` one `subagent` call with `definition:
 - Migrating from `agents`: close Pi and back up your Pi config and sessions. From the dotfiles root, run `node .pi/scripts/migrate-subagents.mjs --dry-run` to preview, then run it without `--dry-run` to move definitions and transcripts and update settings and saved entries. Add `--project <repo>` for each repo with `.pi/agents/` or project-level settings. If both old and new paths exist, the script reports the conflict without overwriting either.
 
 ## Review & files
+
+### goal
+
+`goal/index.ts`. Start with `/goal <prompt>`. Pi saves the prompt verbatim, and the worker records an objective and ordered verification criteria through the `goal` tool. The tool stays declared throughout the session but rejects calls without an open goal. Goals follow the current session branch and survive compaction and resume without starting a turn.
+
+At turn end, an open goal gets a reminder only when no subagent or process is running. The reminder contains the saved goal, criteria, and open TODOs. Background notifications handle their own wake-ups. Goal mode does not poll or inject requirements into every model request. Aborted or failed turns are left stopped.
+
+A completion proposal must cover every criterion exactly once; missing evidence can be stated honestly. Open TODOs block the proposal before preparing a judge request or spending review budget. Resolving the checklist is a prerequisite, not proof of completion. Regular user messages during an open goal are preserved as corrections; composer-queued messages count when released. Changes to an existing definition require confirmation. A standalone completion tool returns `terminate: true`, avoiding a wrap-up request.
+
+**Optional judge trial.** Set `goal.judge.enabled` and a configured `goal.judge.model` in settings. `goal.judge.reasoning` sets the reasoning effort (default `low`); supported levels depend on the model. There is no default model or fallback. Verify forced verdict-tool choice with a live request on the configured model before enabling the trial. Each valid proposal gets one fresh request using the bundled `goal/judge.md`, the original request and corrections, the criteria, the worker's claims, and bounded excerpts of cited evidence. The judge has only `submit_goal_verdict`, not file or shell tools. Responses API requests force that tool. The registry-backed one-shot call uses configured provider auth with no retries or follow-up request.
+
+Active goals sit above TODOs and use the same heading and rail style as the process and subagent widgets. The row disappears when work finishes or stops, leaving one transcript receipt. A judge pass shows **Goal finished · verified**; disabled judging shows **Goal finished** with **Review off**. A concrete failure or missing check returns the saved goal and specific gap for one automatic revision; at most two judge requests are allowed per goal. A remaining gap shows **Goal not completed** with the reason. Review errors, questions, interruptions, and exhausted budgets show **Goal finished without verification**, with the reason visible in the receipt. Later mistakes can be raised in an ordinary message. Spent review budget follows the goal across the session tree.
+
+The judge appears as **Goal judge** in the normal Subagents widget and Work Dock, with its resolved model and live activity. Inspect its streamed transcript or stop it through the usual keyboard controls. The display does not start a child agent loop or add a model request. Results retain the verdict, usage/cost, packet size, and omitted evidence. User corrections invalidate an in-flight review.
+
+Evidence references are `path:1-20` (also `path:L1-L20`), `diff:path` for tracked changes against HEAD, `tool:<toolCallId>`, or `entry:<sessionEntryId>` for captured tool results on the current branch. Absolute file paths can cite saved artifacts. References are read as data, never executed as commands. Historical output is labeled as such; unresolved references and cuts are marked. If the requirements and claims alone exceed the packet limit, completion is unverified without sending a judge request.
+
+<!-- settings:goal -->
+
+| Key                    | Default | Set here | What it does                                                                       |
+| ---------------------- | ------- | -------- | ---------------------------------------------------------------------------------- |
+| `judge.enabled`        | `false` | –        | Review valid completion proposals with the bundled goal judge (opt-in)             |
+| `judge.model`          | `""`    | –        | Judge model: provider/model or a unique model ID; required when judging is enabled |
+| `judge.reasoning`      | `"low"` | –        | Judge reasoning effort; support depends on the configured model                    |
+| `judge.maxPacketChars` | `24000` | –        | Maximum judge packet characters, including requirements, claims and evidence       |
+
+<!-- /settings -->
 
 ### review
 

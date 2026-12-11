@@ -12,6 +12,7 @@ import { composerSettings } from "../agent/extensions/composer/config.ts";
 import { settings as dashboard } from "../agent/extensions/dashboard.ts";
 import { settings as environmentContext } from "../agent/extensions/environment-context/index.ts";
 import { settings as footer } from "../agent/extensions/footer/index.ts";
+import { goalSettings } from "../agent/extensions/goal/config.ts";
 import { settings as imageChips } from "../agent/extensions/image-chips/index.ts";
 import { settingsLeaves, type Section } from "../agent/extensions/lib/settings.ts";
 import { linksSettings } from "../agent/extensions/links/config.ts";
@@ -38,6 +39,7 @@ export const sections: readonly Section[] = [
   dashboard,
   environmentContext,
   footer,
+  goalSettings,
   imageChips,
   linksSettings,
   manualSkillToolPolicy,

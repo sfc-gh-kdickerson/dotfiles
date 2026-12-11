@@ -23,6 +23,7 @@ import {
   renderSupervisorQuestion,
 } from "./supervisor-notice.ts";
 import { registerSubagentTools } from "./tools.ts";
+import { publishSubagentTracking } from "./tracking.ts";
 
 const projectRoot = (cwd: string): string => {
   for (let dir = cwd; ; dir = dirname(dir)) {
@@ -138,6 +139,7 @@ export default function subagents(pi: ExtensionAPI) {
           },
         ),
     });
+    const stopTracking = publishSubagentTracking(pi.events, instance);
     const source = { ...instance.registry, definitions, quiet };
     const activity = mountActivity(ctx, instance.registry, settings.activityWidget);
     const dock = publishDockProvider(pi.events, {
@@ -166,6 +168,7 @@ export default function subagents(pi: ExtensionAPI) {
     current = {
       runtime: instance,
       async dispose() {
+        stopTracking();
         dock();
         activity();
         await instance.shutdown();

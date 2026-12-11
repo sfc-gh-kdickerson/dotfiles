@@ -2,7 +2,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { layoutDock } from "../agent/extensions/composer-layout/dock-spacing.ts";
 import { expandFill, HEADER_FILL } from "../agent/extensions/composer-layout/header-fill.ts";
-import { dockActivity, dockQueue, dockTurnSummary, dockWorking, type DockWidget } from "../agent/extensions/composer-layout/roles.ts";
+import {
+  dockActivity,
+  dockGoal,
+  dockQueue,
+  dockTurnSummary,
+  dockWorking,
+  type DockWidget,
+} from "../agent/extensions/composer-layout/roles.ts";
 
 const activity = { [dockActivity]: true } as const;
 const summary = { [dockTurnSummary]: true } as const;
@@ -16,6 +23,47 @@ test("groups go reference, activity, then the turn group, with one gap between g
   const children = [spacer, summary, activity, {}, queue, activity];
   const parts = [[""], ["Usage", ""], ["Agents", "╰ demo", ""], ["", "PR #1"], ["↳ 1 queued"], ["Processes", "╰ dev"]];
   assert.deepEqual(rows(children, parts), ["", "PR #1", "", "Agents", "╰ demo", "", "Processes", "╰ dev", "", "Usage", "↳ 1 queued"]);
+});
+
+test("goal stays above TODOs regardless of registration order, preserving other dock groups", () => {
+  const goal = { [dockGoal]: true } as const;
+  const todo = {};
+  const working = { [dockWorking]: true } as const;
+  const content = new Map<DockWidget, string[]>([
+    [spacer, [""]],
+    [goal, ["Goal", "╰ demo"]],
+    [todo, ["Todos", "#18 pending"]],
+    [activity, ["Processes", "╰ tests"]],
+    [summary, ["Usage"]],
+    [working, ["working"]],
+    [queue, ["↳ 1 queued"]],
+  ]);
+  for (const children of [
+    [spacer, todo, activity, goal, queue, working, summary],
+    [spacer, goal, summary, activity, working, todo, queue],
+  ]) {
+    const parts = children.map(child => content.get(child)!);
+    const segments = layoutDock(children, parts, [], false);
+    assert.deepEqual(
+      segments.flatMap(segment => segment.rows),
+      ["", "Goal", "╰ demo", "Todos", "#18 pending", "", "Processes", "╰ tests", "", "Usage", "working", "↳ 1 queued"],
+    );
+    assert.equal(segments.find(segment => segment.rows[0] === "Goal")?.source, children.indexOf(goal));
+    assert.equal(segments.find(segment => segment.rows[0] === "Todos")?.source, children.indexOf(todo));
+    const hidden = parts.map((part, index) => (children[index] === goal ? [] : part));
+    assert.deepEqual(rows(children, hidden), [
+      "",
+      "Todos",
+      "#18 pending",
+      "",
+      "Processes",
+      "╰ tests",
+      "",
+      "Usage",
+      "working",
+      "↳ 1 queued",
+    ]);
+  }
 });
 
 test("the working line takes the summary slot, flush-left, between activity and queued input", () => {

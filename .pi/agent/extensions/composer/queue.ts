@@ -13,6 +13,7 @@ import { isKeyRelease, matchesKey, truncateToWidth, type TUI } from "@earendil-w
 import { dockQueue } from "../composer-layout/roles.ts";
 import { windowStart } from "../lib/list.ts";
 import { inline } from "../lib/text.ts";
+import { publishQueuedUserInput } from "./api.ts";
 import type { ComposerConfig } from "./config.ts";
 import { getComposer } from "./focus.ts";
 import { idleComposer } from "./keys.ts";
@@ -41,7 +42,10 @@ export function registerQueue(pi: ExtensionAPI, config: () => ComposerConfig["qu
     if (!ctx) return;
     if (effect.type === "abort") ctx.abort();
     else if (effect.type === "edit") ctx.ui.setEditorText(effect.text);
-    else pi.sendUserMessage(effect.text, effect.type === "steer" ? { deliverAs: "steer" } : undefined);
+    else {
+      publishQueuedUserInput(pi, effect.text);
+      pi.sendUserMessage(effect.text, effect.type === "steer" ? { deliverAs: "steer" } : undefined);
+    }
   };
 
   const render = () => {

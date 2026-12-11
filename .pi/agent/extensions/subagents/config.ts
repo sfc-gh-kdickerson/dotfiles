@@ -28,7 +28,7 @@ export const subagentSettings = section(
       "Integer seconds without observable progress before reporting a run as quiet; 0 disables; maximum 2,147,483",
       { min: 0, max: 2_147_483 },
     ),
-    maxLiveRuns: int(4, "Live runs across the session, including waiting and nested runs", { min: 1 }),
+    maxLiveRuns: int(4, "Live child sessions across the session, including waiting and nested runs", { min: 1 }),
     maxRetainedRuns: int(20, "Finished runs kept for inspection and follow-up messages; older ones are dropped", { min: 0 }),
     transcripts: oneOf(
       ["persist", "memory"],
