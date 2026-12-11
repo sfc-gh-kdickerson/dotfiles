@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "id": "cursor",
+  "models": [
+    {
+      "alias": "cursor/gemini-4-neon",
+      "model": "gemini-4-neon",
+      "name": "Gemini 4 Neon",
+      "enabled": true
+    }
+  ]
+}

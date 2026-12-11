@@ -12,6 +12,13 @@
       "enabled": false
     }
   },
+  "defaultProvider": "snowflake-gpt",
+  "defaultModel": "openai-gpt-6.2-sol",
+  "enabledModels": [
+    "snowflake-claude/*",
+    "snowflake-gpt/*",
+    "snowflake-chat/*"
+  ],
   "packages": [
     "npm:@juicesharp/rpiv-todo",
     "npm:pi-vim",
@@ -23,6 +30,9 @@
     "npm:billion-context-pi@0.1.83-pr.692.512",
     "npm:@narumitw/pi-tool",
     "npm:@narumitw/pi-usage"
+  ],
+  "extensions": [
+    "./work-extensions/slack-track/index.ts"
   ],
   "extensionChangelogVersions": {
     "{\"source\":\"npm:@aliou/pi-processes\",\"scope\":\"user\"}": "0.13.9",
@@ -70,6 +80,48 @@
       }
     ]
   },
+  "subagents": {
+    "defaultModel": "snowflake-chat/deepseek-v4-flash",
+    "allowedModels": [
+      "snowflake-chat/deepseek-v4-flash",
+      "snowflake-gpt/openai-gpt-6-luna",
+      "snowflake-gpt-sub/openai-gpt-6.2-sol",
+      "snowflake-claude/claude-opus-5-5"
+    ],
+    "blockedModels": [
+      {
+        "model": "snowflake-gpt/openai-gpt-6.2-sol",
+        "message": "Its 400K window crosses Sol's 272K long-context pricing. Use snowflake-gpt-sub/openai-gpt-6.2-sol instead, even if the parent is on Sol."
+      },
+      {
+        "model": "snowflake-gpt/openai-gpt-6.1-sol",
+        "message": "Its 400K window crosses Sol's 272K long-context pricing. Use snowflake-gpt-sub/openai-gpt-6.1-sol instead, even if the parent is on Sol."
+      }
+    ]
+  },
+  "btw": {
+    "model": "snowflake-chat/deepseek-v4-flash"
+  },
+  "goal": {
+    "judge": {
+      "enabled": true,
+      "model": "snowflake-gpt/openai-gpt-6-luna",
+      "reasoning": "high"
+    }
+  },
+  "links": {
+    "driveServer": [
+      "/opt/sf-cli/dist/sf",
+      "mcp",
+      "natoma",
+      "run",
+      "google-drive"
+    ],
+    "jenkinsHosts": [
+      "snow-ml-001.jenkinsdev1.us-west-2.aws-dev.app.snowflake.com",
+      "prod-001.jenkins.jenkinsprod1.us-west-2.aws-dev.app.snowflake.com"
+    ]
+  },
   "codeBlocks": {
     "style": "rail",
     "wrap": "truncate"
@@ -83,8 +135,13 @@
     }
   },
   "modelThinkingLevels": {
-    "openai-codex/gpt-6.2-sol": "high",
-    "openai-codex/gpt-6-luna": "high"
+    "snowflake-gpt/openai-gpt-6.2-sol": "high",
+    "snowflake-gpt/openai-gpt-6.1-sol": "high",
+    "snowflake-gpt/openai-gpt-6-luna": "high",
+    "snowflake-claude/claude-opus-5-5": "high",
+    "snowflake-claude/claude-sonnet-5-5": "high",
+    "snowflake-gpt-sub/openai-gpt-6.2-sol": "high",
+    "snowflake-gpt-sub/openai-gpt-6.1-sol": "high"
   },
   "defaultProjectTrust": "always"
 }
