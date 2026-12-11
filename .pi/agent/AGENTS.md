@@ -18,13 +18,18 @@
 # Workflow
 
 - Decide whether to delegate before choosing an agent. Do sequential work in one area and tightly coupled implementation and test changes yourself. Delegate when the work can progress independently and you can name what its result will unblock, or when a specific question benefits from a second perspective. If a quick direct check can answer it, do that instead. When delegating, use `delegate` unless a specialized `definition` fits. Give the agent one bounded assignment with scope, file permissions, and a deliverable in `task`, and keep `label` short.
-- Pick a configured model by task type and set `model` explicitly when it is a better fit. Use a faster model for read-only scans or mechanical work and a stronger one for difficult debugging, architecture, or high-stakes review. Otherwise inherit the parent model. Fall back to the parent if an override is unavailable.
-- Set `thinking` explicitly whenever you set `model`. An override can inherit `off`, and some models reject it with a 400 on `reasoning.effort` or `thinking`. Use `medium` for research and mechanical work, `high` for difficult debugging, architecture, or review. If a run fails with such a 400, relaunch the same assignment with a supported `thinking` level; the model choice was fine.
+- Pick the model and thinking level by task:
+  - Default for general delegation, research, and information gathering (Slack, Glean, Jira, Confluence, GitHub, web): `snowflake-chat/deepseek-v4-flash` at `high`.
+  - Quick read-only scans, fetch-and-summarize, mechanical work: `snowflake-gpt/openai-gpt-6-luna` at `high`.
+  - Difficult debugging, architecture, high-stakes review: `snowflake-gpt-sub/openai-gpt-6.2-sol` at `high`.
+  - Original creative work where the approach itself is the deliverable, or a consequential judgment Sol couldn’t resolve: `cursor/gemini-4-neon` at `high`.
+  - If an override is unavailable, use the configured default.
+- Set `thinking` explicitly whenever you set `model`. If a run fails with a 400 on `reasoning.effort` or `thinking`, relaunch the same assignment with a supported thinking level.
 - Launch subagents in the background, even when the user is waiting on the result. End the turn or keep working; the completion notification brings you back. Reserve `background: false` for nested runs. Use `subagent_message` to steer or resume a run and `subagent_stop` to cancel it. Scope the assignment rather than imposing a time limit.
 - When you create a PR or are handed one to shepherd, call `pr` with `action: "track"` right away. Call `pr` with `action: "untrack"` once it is merged or closed.
 - A background subagent can use `contact_supervisor` when it needs a decision or missing information. Answer it with `subagent_reply`, asking the user first when needed. A foreground subagent should report that blocker in its result.
 - Give delegated edits one owner. Name the files the agent owns, and don't edit those files while it owns them. If you take over, stop the run or confirm the handoff before editing.
 - Default to one read-only reviewer per question. Give the reviewer a stable diff and a specific question. Add another reviewer only for a distinct question or an unresolved disagreement.
-- Stop or narrow a run when its result would no longer affect the next step. Watch for findings in read-only work and file changes in coding work. If there is no meaningful progress for about ten minutes, or `subagent_status` shows a long `Thinking…` gap, stop the run and finish the work directly or reassign it if the result is still needed.
+- Stop or narrow a run when its result would no longer affect the next step. Watch for stalls: look for findings in read-only work and file changes in coding work. If there is no meaningful progress for about ten minutes, or `subagent_status` shows a long `Thinking…` gap, stop the run and finish the work directly or reassign it if the result is still needed.
 - Before reporting work as done, check the todo list and `git status`: every item is committed or named as still open.
 - Before a large change, settle where it lands (which branches, shared or work-only) and keep machine- or employer-specific values in settings from the start.

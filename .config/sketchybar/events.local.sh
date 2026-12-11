@@ -1,0 +1,1 @@
+SKETCHYBAR_EVENT_CALENDAR="${SKETCHYBAR_EVENT_CALENDAR:-kaleb.dickerson@snowflake.com}"

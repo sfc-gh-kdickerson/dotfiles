@@ -1,0 +1,147 @@
+{
+  "mcpServers": {
+    "confluence": {
+      "command": "/opt/sf-cli/dist/sf",
+      "args": [
+        "mcp",
+        "run",
+        "confluence"
+      ],
+      "description": "Search and read Confluence pages"
+    },
+    "glean": {
+      "command": "/opt/sf-cli/dist/sf",
+      "args": [
+        "mcp",
+        "run",
+        "glean"
+      ],
+      "description": "Glean enterprise search, chat and code search across Snowflake"
+    },
+    "grafana": {
+      "command": "/opt/sf-cli/dist/sf",
+      "args": [
+        "mcp",
+        "run",
+        "grafana"
+      ],
+      "description": "Query Grafana metrics (Prometheus) and manage silences"
+    },
+    "infra_knowledge": {
+      "command": "/opt/sf-cli/dist/sf",
+      "args": [
+        "mcp",
+        "run",
+        "infra_knowledge"
+      ],
+      "description": "Platform knowledge base on how Snowflake infrastructure fits across repos (DA, k8s, GDS, MDS)"
+    },
+    "jenkins": {
+      "command": "/opt/sf-cli/dist/sf",
+      "args": [
+        "mcp",
+        "run",
+        "jenkins"
+      ],
+      "description": "Inspect Jenkins jobs, builds, stage logs and artifacts"
+    },
+    "natoma_atlassian_remote": {
+      "command": "/opt/sf-cli/dist/sf",
+      "args": [
+        "mcp",
+        "natoma",
+        "run",
+        "atlassian-remote"
+      ],
+      "description": "Jira and Confluence via Cortex Tools"
+    },
+    "natoma_google_calendar": {
+      "command": "/opt/sf-cli/dist/sf",
+      "args": [
+        "mcp",
+        "natoma",
+        "run",
+        "google-calendar"
+      ],
+      "description": "Google Calendar via Cortex Tools"
+    },
+    "natoma_google_drive": {
+      "command": "/opt/sf-cli/dist/sf",
+      "args": [
+        "mcp",
+        "natoma",
+        "run",
+        "google-drive"
+      ],
+      "description": "Google Drive and Docs via Cortex Tools"
+    },
+    "natoma_google_gmail": {
+      "command": "/opt/sf-cli/dist/sf",
+      "args": [
+        "mcp",
+        "natoma",
+        "run",
+        "google-gmail"
+      ],
+      "description": "Gmail via Cortex Tools"
+    },
+    "natoma_slack_remote": {
+      "command": "/opt/sf-cli/dist/sf",
+      "args": [
+        "mcp",
+        "natoma",
+        "run",
+        "slack-remote"
+      ],
+      "description": "Slack via Cortex Tools"
+    },
+    "natoma_zoom_remote": {
+      "command": "/opt/sf-cli/dist/sf",
+      "args": [
+        "mcp",
+        "natoma",
+        "run",
+        "zoom-remote"
+      ],
+      "description": "Zoom via Cortex Tools"
+    },
+    "snowci": {
+      "command": "/opt/sf-cli/dist/sf",
+      "args": [
+        "mcp",
+        "run",
+        "snowci"
+      ],
+      "description": "SnowCI pipelines, builds, jobs, logs and test runs"
+    },
+    "snowhouse": {
+      "command": "/opt/sf-cli/dist/sf",
+      "args": [
+        "mcp",
+        "run",
+        "snowhouse"
+      ],
+      "description": "Read-only SQL against Snowhouse (prod)"
+    },
+    "snowhouse_preprod": {
+      "command": "/opt/sf-cli/dist/sf",
+      "args": [
+        "mcp",
+        "run",
+        "snowhouse_preprod"
+      ],
+      "description": "Read-only SQL against Snowhouse preprod"
+    },
+    "mac-host": {
+      "url": "http://127.0.0.1:18765/mcp",
+      "headers": {
+        "Authorization": "!jq -r '.mcpServers[\"mac-host\"].headers.Authorization' ~/.cursor/mcp.json"
+      },
+      "description": "Drive the user's Mac: screenshots, UI input, clipboard, notifications, file transfers, AppleScript"
+    },
+    "playwright": {
+      "url": "http://127.0.0.1:18767/mcp",
+      "description": "Drive the user's authenticated Chrome browser on their Mac via Playwright (snapshots, clicks, typing, tabs, network/console)"
+    }
+  }
+}
