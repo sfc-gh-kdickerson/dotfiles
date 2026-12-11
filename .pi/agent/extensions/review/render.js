@@ -79,6 +79,17 @@ export function createRenderer(view) {
     return changedPaths.get(snap);
   };
   const currentPath = () => (view.codeMode() ? state.file : state.path);
+  function expandFileParents(path) {
+    let folder = "";
+    for (const part of fileInfo(path).dir.split("/").slice(0, -1)) {
+      folder += `${part}/`;
+      folderStates.set(folderKey(folder), true);
+    }
+  }
+  const fileRow = (path, inTree) =>
+    [...$("files").querySelectorAll(".file-row")].find(row => row.dataset.value === path && row.hasAttribute("data-tree-file") === inTree);
+  const revealButton = path =>
+    button("reveal-file", "Reveal in tree", "folder", "ghost", `data-value="${esc(path)}" aria-controls="files"`);
   function pathLabel(path, withDir) {
     const { dir, name } = fileInfo(path);
     return `<span class="file-label"><span>${esc(name)}</span>${withDir && dir ? `<small>${esc(dir)}</small>` : ""}</span>`;
@@ -142,7 +153,7 @@ export function createRenderer(view) {
     if (view.codeMode()) view.drafts().forEach(d => counts.set(d.anchor.path, (counts.get(d.anchor.path) ?? 0) + 1));
     else state.documentDrafts.forEach(({ path, count }) => counts.set(path, count));
     const file = (path, withDir) =>
-      `<button type="button" class="file-row" data-act="file" data-value="${esc(path)}" aria-current="${current === path}" title="${esc(path)}">${icon("doc")}${pathLabel(path, withDir)}${counts.has(path) ? `<span class="count" title="Draft comments">${counts.get(path)}</span>` : ""}${view.codeMode() && seen.has(path) ? `<span class="check" title="Viewed">${icon("check")}</span>` : ""}</button>`;
+      `<button type="button" class="file-row" data-act="file" data-value="${esc(path)}"${withDir ? "" : " data-tree-file"} aria-current="${current === path}" title="${esc(path)}">${icon("doc")}${pathLabel(path, withDir)}${counts.has(path) ? `<span class="count" title="Draft comments">${counts.get(path)}</span>` : ""}${view.codeMode() && seen.has(path) ? `<span class="check" title="Viewed">${icon("check")}</span>` : ""}</button>`;
     // Collapsed folders render their contents when first opened, so large trees stay cheap to draw.
     const grouped = (node, depth) =>
       [...node.folders.values()]
@@ -155,8 +166,7 @@ export function createRenderer(view) {
     const changedSet = new Set(changed);
     const recent = view.codeMode() ? [] : view.recentDocuments().filter(path => paths.includes(path) && !changedSet.has(path));
     const groupedDocs = new Set([...changed, ...recent]);
-    const remaining = groupedDocs.size ? paths.filter(path => !groupedDocs.has(path)) : paths;
-    const tree = list ? undefined : treeFor(remaining);
+    const tree = list ? undefined : treeFor(paths);
     fillFolder = (path, depth, items) => {
       let node = tree;
       for (const part of path.split("/").slice(0, -1)) node = node?.folders.get(part);
@@ -164,9 +174,14 @@ export function createRenderer(view) {
       items.removeAttribute("data-lazy");
     };
     const group = (title, rows) => rows ? `<section class="document-group" aria-label="${title}"><h3 class="label">${title}</h3>${rows}</section>` : "";
-    const other = list ? remaining.map(path => file(path, true)).join("") : grouped(tree, 0);
-    const rows = groupedDocs.size ? group("Changed", changed.map(path => file(path, true)).join(""))
-      + group("Recent", recent.map(path => file(path, true)).join("")) + group("Other documents", other) : other;
+    const other = list
+      ? paths.filter(path => !groupedDocs.has(path)).map(path => file(path, true)).join("")
+      : grouped(tree, 0);
+    const rows = groupedDocs.size
+      ? group("Changed", changed.map(path => file(path, true)).join("")) +
+        group("Recent", recent.map(path => file(path, true)).join("")) +
+        group(list ? "Other documents" : "All documents", other)
+      : other;
     $("sidebar").innerHTML =
       `<div class="file-panel-head"><div class="label-row">${button("toggle-files", "", "panel", "icon-btn", 'aria-label="Hide file panel" title="Hide file panel" aria-controls="files-panel" aria-expanded="true"')}<div class="label">${view.codeMode() ? "Changed files" : "Documents"} · ${paths.length}</div></div><div class="tabs" aria-label="File navigator view">${tabs(
         [
@@ -179,7 +194,8 @@ export function createRenderer(view) {
     <nav class="file-nav" id="files" aria-label="Files">${rows || '<span class="hint">No files to show</span>'}</nav>
     <div class="sidebar-note"><strong>${w?.git ? "Worktree" : "Folder"}</strong><br>${esc(w?.root)}${view.codeMode() && view.data() ? `<br>${seen.size} of ${paths.length} viewed` : ""}</div>`;
     $("files").scrollTop = scroll;
-    if (focus?.act)
+    if (focus?.act === "file") fileRow(focus.value, focus.treeFile !== undefined)?.focus({ preventScroll: true });
+    else if (focus?.act)
       [...$("sidebar").querySelectorAll("[data-act]")]
         .find(el => el.dataset.act === focus.act && el.dataset.value === focus.value)
         ?.focus({ preventScroll: true });
@@ -193,11 +209,11 @@ export function createRenderer(view) {
     const busy = !!view.pendingMessage();
     const disabled = !view.data() || busy || stale || state.loading || state.pending || (!view.codeMode() && state.reviewPending);
     const submit = button("submit", "Submit review", "arrow", "btn primary", disabled ? "disabled" : "");
-    const mobile = $("mobile-submit");
-    mobile.hidden = !view.data();
-    const focusMobile = mobile.contains(document.activeElement);
-    mobile.innerHTML = submit;
-    if (focusMobile) mobile.firstElementChild?.focus({ preventScroll: true });
+    const quickSubmit = $("review-submit");
+    quickSubmit.hidden = !view.data();
+    const focusSubmit = quickSubmit.contains(document.activeElement);
+    quickSubmit.innerHTML = submit;
+    if (focusSubmit) quickSubmit.firstElementChild?.focus({ preventScroll: true });
     syncRailPanel();
     $("rail").innerHTML =
       `<div class="rail-head"><h2>Review to Pi</h2>${tag(`${count} ${count === 1 ? "draft" : "drafts"}`, count ? "amber" : "")}${button("toggle-rail", "", "rail", "icon-btn", 'aria-label="Hide review panel" title="Hide review panel" aria-controls="rail-panel" aria-expanded="true"')}</div>
@@ -409,7 +425,7 @@ export function createRenderer(view) {
     const bodyId = `file-body-${view.filePaths().indexOf(path)}`;
     const headerName = file.oldPath ? `${file.oldPath} → ${path}` : path;
     return `<section class="card file-card" data-path="${esc(path)}" aria-label="${esc(path)}" ${folded ? "data-folded" : ""} ${seen ? "data-viewed" : ""} ${cardAttrs()}><div class="card-bar"><div class="file-meta">${button("toggle-file", `<strong>${esc(headerName)}</strong>`, "chevron", "ghost fold", `data-value="${esc(path)}" aria-expanded="${!folded}" aria-controls="${bodyId}" aria-label="${folded ? "Expand" : "Collapse"} ${esc(path)}"`)}<span class="plus">+${rows.filter(r => r.kind === "add").length}</span><span class="minus">−${rows.filter(r => r.kind === "del").length}</span>${folded && comments.length ? tag(`${comments.length} ${comments.length === 1 ? "draft" : "drafts"}`, "amber") : ""}${state.changedSinceViewed.has(path) ? tag("Changed since viewed", "amber") : ""}</div>
-      <div class="controls">${button("viewed", `<span class="viewed-box">${icon("check")}</span>Viewed`, null, "ghost viewed-control", `data-value="${esc(path)}" aria-label="Viewed: ${esc(path)}" aria-pressed="${seen}" title="${seen ? "Unmark viewed" : "Mark viewed"} (V)"`)}${button("file-comment", "File comment", "comment", "ghost", `data-value="${esc(path)}" aria-label="Comment on ${esc(path)}"`)}${button("ask", "Ask Pi", null, "ghost", `data-value="${esc(path)}" aria-label="Ask Pi about ${esc(path)}" ${view.pendingMessage() ? "disabled" : ""}`)}</div></div>
+      <div class="controls">${revealButton(path)}${button("viewed", `<span class="viewed-box">${icon("check")}</span>Viewed`, null, "ghost viewed-control", `data-value="${esc(path)}" aria-label="Viewed: ${esc(path)}" aria-pressed="${seen}" title="${seen ? "Unmark viewed" : "Mark viewed"} (V)"`)}${button("file-comment", "File comment", "comment", "ghost", `data-value="${esc(path)}" aria-label="Comment on ${esc(path)}"`)}${button("ask", "Ask Pi", null, "ghost", `data-value="${esc(path)}" aria-label="Ask Pi about ${esc(path)}" ${view.pendingMessage() ? "disabled" : ""}`)}</div></div>
       <div class="file-body" id="${bodyId}" ${folded ? "hidden" : ""}>${folded ? "" : `${inline(comments.filter(d => d.stale || d.anchor.kind === "file"))}${renderDiff(file, comments)}`}</div></section>`;
   }
   const card = path => [...$("main").querySelectorAll(".file-card")].find(el => el.dataset.path === path);
@@ -517,7 +533,7 @@ export function createRenderer(view) {
         ? `<div class="card code-controls"><div class="note-bar"><div class="controls"><span id="viewed-count">${view.viewed().size}/${fileByPath.size} viewed</span>${button("fold-all", "Collapse all", null, "ghost")}${button("unfold-all", "Expand all", null, "ghost")}${button("shortcuts", "Shortcuts", null, "ghost")}</div><div class="controls">${controlsFor(true)}</div></div></div>${filePaths().map(path => fileCard(fileByPath.get(path))).join("")}`
         : snap && !code && path
           ? `<section class="card document-card" aria-label="${esc(path)}" ${cardAttrs()}><div class="card-bar"><div class="file-meta">${icon("doc")}<strong>${esc(path)}</strong></div>
-      <div class="controls">${controlsFor(false)}${button("file-comment", "File comment", "comment", "ghost", state.reviewPending ? "disabled" : "")}${commentNavigation}</div></div>
+      <div class="controls">${controlsFor(false)}${revealButton(path)}${button("file-comment", "File comment", "comment", "ghost", state.reviewPending ? "disabled" : "")}${commentNavigation}</div></div>
       <div class="note-bar"><span>${state.docMode === "rendered" ? "Select text within a block or use + to comment" : "Select a block’s first line to comment · Select Rendered to annotate passages"}</span><span id="selection-status" role="status"></span></div>
       ${renderDocument(snap, comments)}${inline(comments.filter(d => d.stale || d.anchor.kind === "file"))}</section>`
           : `<div class="card empty-state" role="${state.error ? "alert" : "status"}">${esc(empty)}</div>`;
@@ -561,13 +577,14 @@ export function createRenderer(view) {
     syncFilePanel,
     syncRailPanel,
     filePaths,
+    fileRow,
+    expandFileParents,
     card,
     updateCard,
     updateCurrentFile,
     visibleFile,
     currentPath,
     pathLabel,
-    fileInfo,
     folderStates,
     folderKey,
     fillFolder: (path, depth, items) => fillFolder(path, depth, items),

@@ -21,6 +21,7 @@ Local extensions for Pi. Stow links `.pi/agent` to `~/.pi/agent`, so these load 
 | [toast](#toast)                             | Transcript        | Transient bottom-right notices; `/toast`                                 |
 | [composer](#composer)                       | Composer          | Panel, prompt recall, stash, message queue, `jj` escape, `/clear`        |
 | [composer-layout](#composer-layout)         | Composer          | Lays out widgets above the composer; docks the working line              |
+| [btw](#btw)                                 | Composer          | `/btw` side questions in a streaming popup                                 |
 | [links](#links)                             | Composer          | Underlined URLs; chips for Docs, Slack, Jenkins, and GitHub PR links     |
 | [footer](#footer)                           | Footer & status   | Footer: model, context %, statuses, cwd, branch, MCP health              |
 | [dashboard](#dashboard)                     | Footer & status   | Boxed startup header                                                     |
@@ -215,6 +216,21 @@ With an inline level, open Collapsed blocks show the script and nested calls. Su
 ## Composer / editor
 
 Several of these attach through the shared decorator host in `composer/api.ts`; see [COMPOSITION.md](COMPOSITION.md#composer-decorate-the-active-editor). Decorator order: composer panel (`dim-composer`) 10, composer recall (`prompt-recall`) 20, links (`composer-links`) 25, image-chips 30.
+
+### btw
+
+`btw/` handles side questions in a streaming popup. `/btw <question>` starts a fresh thread with a bounded text snapshot of the current main conversation. `/btw` reopens the current thread (or opens an empty one); `Alt+/` does the same without touching the main draft. Follow-ups use the original snapshot. The side thread lives in memory and does not add messages to the main conversation or run tools.
+
+`Ctrl+C` returns to the main composer without stopping the answer. `Esc` stops only the side response and leaves the popup open. `PgUp` / `PgDn` scroll, and `Alt+C` copies the latest completed answer.
+
+<!-- settings:btw -->
+
+| Key         | Default | Set here | What it does                                                                                               |
+| ----------- | ------- | -------- | ---------------------------------------------------------------------------------------------------------- |
+| `model`     | unset   | –        | Side-thread model (`provider/model` or a unique model ID); inherits the active model when unset            |
+| `reasoning` | unset   | –        | Side-thread reasoning effort; inherits the active effort when unset and is adjusted for the selected model |
+
+<!-- /settings -->
 
 ### composer-layout
 
@@ -429,24 +445,26 @@ The checked-in rule grants `/skill:review` one `subagent` call with `definition:
 
 <!-- settings:subagents -->
 
-| Key                                  | Default     | Set here | What it does                                                                                                                                     |
-| ------------------------------------ | ----------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `defaultModel`                       | unset       | –        | Model for subagents whose request and definition name none (`provider/model` or a unique model ID); the parent's model when unset                |
-| `blockedModels`                      | `[]`        | –        | Models subagents may not run on; a launch naming one, or inheriting one from the parent, fails with the entry's message                          |
-| `maxDepth`                           | `2`         | –        | Deepest nesting of subagents; the main session is depth 0                                                                                        |
-| `quietAfterSeconds`                  | `300`       | –        | Integer seconds without observable progress before reporting a run as quiet; 0 disables; maximum 2,147,483                                       |
-| `maxLiveRuns`                        | `4`         | –        | Live child sessions across the session, including waiting and nested runs                                                                        |
-| `maxRetainedRuns`                    | `20`        | –        | Finished runs kept for inspection and follow-up messages; older ones are dropped                                                                 |
-| `transcripts`                        | `"persist"` | –        | Where child sessions live: persisted beside the parent session's file, or in memory only (always in memory when the parent session is not saved) |
-| `activityWidget.maxRuns`             | `3`         | –        | Most runs listed in the activity widget                                                                                                          |
-| `activityWidget.outputLayout`        | `"off"`     | –        | Where live output from running subagents appears in the widget: stacked previews under each run, one inline line, or off                         |
-| `activityWidget.stackedPreviewLines` | `3`         | –        | Preview rows per run in the stacked layout                                                                                                       |
-| `activityWidget.contextThreshold`    | `70`        | –        | Context use, in percent, at which a run's row shows it                                                                                           |
+| Key                                  | Default     | Set here | What it does                                                                                                                                                                 |
+| ------------------------------------ | ----------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `defaultModel`                       | unset       | –        | Model for subagents whose request and definition name none (`provider/model` or a unique model ID); the parent's model when unset                                            |
+| `allowedModels`                      | `[]`        | –        | Allowed subagent models as exact `provider/model` IDs. A non-empty list limits all launches and supplies the tool's model choices; empty means unrestricted by this setting. |
+| `blockedModels`                      | `[]`        | –        | Models subagents may not run on; a launch naming one, or inheriting one from the parent, fails with the entry's message                                                      |
+| `maxDepth`                           | `2`         | –        | Deepest nesting of subagents; the main session is depth 0                                                                                                                    |
+| `quietAfterSeconds`                  | `300`       | –        | Integer seconds without observable progress before reporting a run as quiet; 0 disables; maximum 2,147,483                                                                   |
+| `maxLiveRuns`                        | `4`         | –        | Live child sessions across the session, including waiting and nested runs                                                                                                    |
+| `maxRetainedRuns`                    | `20`        | –        | Finished runs kept for inspection and follow-up messages; older ones are dropped                                                                                             |
+| `transcripts`                        | `"persist"` | –        | Where child sessions live: persisted beside the parent session's file, or in memory only (always in memory when the parent session is not saved)                             |
+| `activityWidget.maxRuns`             | `3`         | –        | Most runs listed in the activity widget                                                                                                                                      |
+| `activityWidget.outputLayout`        | `"off"`     | –        | Where live output from running subagents appears in the widget: stacked previews under each run, one inline line, or off                                                     |
+| `activityWidget.stackedPreviewLines` | `3`         | –        | Preview rows per run in the stacked layout                                                                                                                                   |
+| `activityWidget.contextThreshold`    | `70`        | –        | Context use, in percent, at which a run's row shows it                                                                                                                       |
 
 <!-- /settings -->
 
 - Transcript: completion (`subagents-complete`) and supervisor question/answer rows are custom messages/entries rendered as quiet notices by `completion-notice.ts` and `supervisor-notice.ts`. Child transcripts are separate and inspected with `/subagents` or the dock.
-- Settings are read when a session starts, so after editing `subagents` in `settings.json` (for example `defaultModel`), run `/reload` before launching subagents.
+- Model selection: an explicit override takes precedence over the definition, then `defaultModel`, then the parent model. A non-empty `allowedModels` list limits the resolved model for every launch and supplies the optional `model` choices in the tool. `blockedModels` wins, even for models on the list. Omit `allowedModels` or set it to `[]` to keep the free-form model field.
+- The choices are built at session startup, not refreshed from the model catalog between turns. After editing `subagents` in `settings.json`, run `/reload`.
 - Child transcripts: with `transcripts: "persist"`, each child session is saved as `<parent session file without .jsonl>.subagents/<timestamp>_<run id>.jsonl`, named after the run's label and pointing back at the parent. `/resume` does not list them. They hold every message with its usage, stop reason, and errors, so a slow or failed run can be examined after it ends. A parent started without a session file keeps its children in memory.
 - Activity widget rows: subagent, model, label, output tokens, context use once it reaches `activityWidget.contextThreshold`, elapsed time, and status. Narrow rows drop effort, model, tokens, context, and the subagent name in that order; elapsed time goes last because it is what shows a run is stuck. Waiting runs keep ticking each second.
 - Usage: each run tracks turns, context use (`getContextUsage`), compactions, and provider retries. The inspector status line and `subagent_status` show them as `ctx 41% of 256K · compacted 1× · 2 retries`.

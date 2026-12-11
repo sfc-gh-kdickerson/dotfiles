@@ -4,7 +4,7 @@ import type { SubagentSettings } from "./config.ts";
 import type { Definition, Denials, Thinking } from "./definitions.ts";
 import { watchQuietRuns } from "./quiet.ts";
 import { createRunRegistry, isLive, type Activity, type Attempt, type Outcome, type RunInfo } from "./registry.ts";
-import { describeQuietRun, describeRunStatus, resultStats, withPartial } from "./status.ts";
+import { describeQuietRun, describeRunStatus, resultStats, withPartial, type QuietDetails } from "./status.ts";
 import { singleLine } from "./text.ts";
 import type { TranscriptSource } from "./transcript-view.ts";
 import type { TrackedRequest, TrackedRun } from "./tracking.ts";
@@ -46,7 +46,7 @@ export type Notice =
   | { type: "question"; details: SupervisorQuestion }
   | { type: "answered"; details: SupervisorAnswer }
   | { type: "complete"; content: string; details: CompletionDetails }
-  | { type: "quiet"; content: string; background: boolean };
+  | { type: "quiet"; content: string; details: QuietDetails; background: boolean };
 export type ToolResponse = { text: string; id?: string; error?: boolean; data?: JsonObject };
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -84,7 +84,7 @@ export const createSubagentRuntime = <Context>(options: {
     return parent ? `${chain(parent)} → ${label}` : label;
   };
   const stopWatching = watchQuietRuns(registry, options.settings.quietAfterSeconds * 1000, (run, root, quietFor) => {
-    announce({ type: "quiet", content: describeQuietRun(run, root, chain(run), quietFor), background: root.background });
+    announce({ type: "quiet", ...describeQuietRun(run, root, chain(run), quietFor), background: root.background });
   });
   const ask = (id: string, text: string, context?: string, signal?: AbortSignal): Promise<string> => {
     if (closed || signal?.aborted) throw new Error("Subagent is stopping");

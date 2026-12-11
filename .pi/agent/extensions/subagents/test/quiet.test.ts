@@ -22,7 +22,7 @@ const setup = (t: TestContext, threshold = 1000) => {
   const messages: string[] = [];
   const stopWatching = watchQuietRuns(registry, threshold, (run, root, quietFor) => {
     notices.push({ id: run.id, rootId: root.id, quietFor });
-    messages.push(describeQuietRun(run, root, run.label, quietFor));
+    messages.push(describeQuietRun(run, root, run.label, quietFor).content);
   });
   t.after(stopWatching);
   const advance = (ms: number) => {

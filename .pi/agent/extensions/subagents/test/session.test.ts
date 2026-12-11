@@ -10,12 +10,24 @@ import {
   fauxToolCall,
   getCurrentSystemPrompt,
   getCurrentTools,
+  type Context,
 } from "@earendil-works/pi-ai";
-import { initTheme, type ExtensionAPI, type Theme, type McpExtensionOptions } from "@earendil-works/pi-coding-agent";
+import {
+  createAgentSession,
+  DefaultResourceLoader,
+  initTheme,
+  ModelRuntime,
+  SessionManager,
+  SettingsManager,
+  type ExtensionAPI,
+  type Theme,
+  type McpExtensionOptions,
+} from "@earendil-works/pi-coding-agent";
 import type { TUI } from "@earendil-works/pi-tui";
 import { stripVTControlCharacters } from "node:util";
 import { Type } from "typebox";
 import { DELEGATE, loadDefinitions } from "../definitions.ts";
+import subagents from "../index.ts";
 import type { Activity } from "../registry.ts";
 import { createChild, transcriptDir } from "../session.ts";
 import { createTranscriptView } from "../transcript-view.ts";
@@ -52,6 +64,89 @@ test("subagent definitions use trusted project precedence and report invalid fil
   assert.equal(loaded.definitions.has("duplicate"), false);
   assert.match(loaded.errors.join("\n"), /bad\.md: deny\.tools requires exact tool names/);
   assert.match(loaded.errors.join("\n"), /duplicate subagent duplicate/);
+});
+
+test("SDK declares a fixed, optional model enum from startup settings", async t => {
+  const { dir } = fixture(t);
+  const faux = createFauxCore({ provider: "subagents-schema-test", models: [{ id: "parent", name: "Mock" }] });
+  const model = faux.getModel();
+  const packets: Context[] = [];
+  const writeSettings = (allowedModels: string[]) =>
+    writeFileSync(join(dir, "settings.json"), JSON.stringify({ subagents: { allowedModels, blockedModels: [{ model: "blocked" }] } }));
+  writeSettings(["test/b", "test/blocked", "test/a"]);
+  const settingsManager = SettingsManager.create(dir, dir);
+  const resources = new DefaultResourceLoader({
+    cwd: dir,
+    agentDir: dir,
+    settingsManager,
+    noExtensions: true,
+    noContextFiles: true,
+    noSkills: true,
+    extensionFactories: [
+      subagents,
+      pi =>
+        pi.registerProvider(model.provider, {
+          baseUrl: model.baseUrl,
+          apiKey: "offline",
+          api: model.api,
+          models: [model],
+          streamSimple(current, context, options) {
+            packets.push(structuredClone(context));
+            return faux.streamSimple(current, context, options);
+          },
+        }),
+    ],
+  });
+  const sessionManager = SessionManager.inMemory(dir);
+  const startSession = async () => {
+    await resources.reload();
+    assert.deepEqual(resources.getExtensions().errors, []);
+    const modelRuntime = await ModelRuntime.create({ authPath: join(dir, "auth.json"), modelsPath: null, refreshOnCreate: false });
+    const { session } = await createAgentSession({
+      cwd: dir,
+      agentDir: dir,
+      settingsManager,
+      resourceLoader: resources,
+      modelRuntime,
+      model,
+      sessionManager,
+    });
+    await session.bindExtensions({ onError: error => assert.fail(JSON.stringify(error)) });
+    return session;
+  };
+  let session = await startSession();
+  t.after(() => session.dispose());
+  faux.setResponses([fauxAssistantMessage("First"), fauxAssistantMessage("Second")]);
+  await session.prompt("First turn");
+  writeSettings(["test/c"]);
+  await session.prompt("Second turn");
+
+  assert.equal(packets.length, 2);
+  const declarations = packets.map(packet => getCurrentTools(packet.messages));
+  const launch = declarations[0]!.find(tool => tool.name === "subagent");
+  assert.ok(launch);
+  const schema = launch.parameters as { properties: { model: { type: string; enum: string[] } }; required?: string[] };
+  assert.equal(schema.properties.model.type, "string");
+  assert.deepEqual(schema.properties.model.enum, ["test/a", "test/b"]);
+  assert.ok(!schema.required?.includes("model"));
+  assert.equal(JSON.stringify(declarations[1]), JSON.stringify(declarations[0]));
+  assert.equal(JSON.stringify(packets[1]!.messages[0]), JSON.stringify(packets[0]!.messages[0]));
+
+  await session.reload();
+  faux.setResponses([fauxAssistantMessage("Third")]);
+  await session.prompt("After reload");
+  const reloaded = getCurrentTools(packets[2]!.messages).find(tool => tool.name === "subagent");
+  assert.deepEqual(reloaded?.parameters, {
+    ...schema,
+    properties: { ...schema.properties, model: { ...schema.properties.model, enum: ["test/c"] } },
+  });
+
+  session.setActiveToolsByName(session.getActiveToolNames().filter(name => name !== "subagent"));
+  faux.setResponses([fauxAssistantMessage("Fourth")]);
+  await session.prompt("With subagent disabled");
+  session.dispose();
+  session = await startSession();
+  assert.ok(!session.getActiveToolNames().includes("subagent"), "resume preserves a previously disabled tool");
 });
 
 test("SDK child isolates extensions and enforces inherited denials after MCP connects", { timeout: 12_000 }, async t => {
@@ -154,6 +249,7 @@ test("SDK child isolates extensions and enforces inherited denials after MCP con
     },
     {
       piAgentDir,
+      allowedModels: [`${model.provider}/${model.id}`],
       controls: () => pi => {
         api = pi;
         pi.registerProvider(model.provider, {
@@ -316,9 +412,37 @@ test("createChild refuses blocked models by qualified or bare ID, including an i
     message,
   );
   await assert.rejects(
-    createChild(request(), options([{ model: "subsubagents-blocked-test/fake", message: "Use other/model instead." }])),
+    createChild(request(), {
+      ...options([{ model: "subsubagents-blocked-test/fake", message: "Use other/model instead." }]),
+      allowedModels: ["subsubagents-blocked-test/fake"],
+    }),
     message,
   );
+});
+
+test("createChild's allowlist covers overrides, definition models, and inherited models", async t => {
+  const { dir } = fixture(t);
+  const faux = createFauxCore({ provider: "subagents-allowlist-test", models: [{ id: "fake", name: "Mock" }] });
+  const model = faux.getModel();
+  const request = {
+    context: {
+      cwd: dir,
+      isProjectTrusted: () => true,
+      model,
+      modelRegistry: { getAll: () => [model] },
+      thinkingLevel: "off" as const,
+      sessionManager: { getSessionFile: () => undefined },
+    },
+    run: { id: "test", cwd: dir, label: "disallowed", definition: "delegate", depth: 1, background: false, task: "x" },
+    definition: DELEGATE,
+    signal: new AbortController().signal,
+    ask: async () => "answer",
+  };
+  const options = { piAgentDir: dir, allowedModels: ["test/allowed"], controls: () => () => assert.fail("must not create child") };
+  const error = /Model subagents-allowlist-test\/fake is not in subagents\.allowedModels/;
+  await assert.rejects(createChild({ ...request, model: "subagents-allowlist-test/fake" }, options), error);
+  await assert.rejects(createChild({ ...request, definition: { ...DELEGATE, model: "fake" } }, options), error);
+  await assert.rejects(createChild(request, options), error);
 });
 
 test("createChild's block error falls back to a generic hint without a message", async t => {

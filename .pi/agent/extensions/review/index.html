@@ -23,13 +23,16 @@
   <div class="toolbar-actions"><div class="row" id="navigation-controls"></div><button class="btn" id="cancel-load" data-act="cancel-load" hidden>Cancel loading</button></div>
 </section>
 <div class="layout" id="layout">
-  <aside class="sidebar" id="files-panel" aria-label="File navigation"><div class="sidebar-inner" id="sidebar"></div></aside>
+  <aside class="sidebar" id="files-panel" aria-label="File navigation">
+    <div class="files-resize" id="files-resize" role="separator" tabindex="0" aria-label="Resize Files panel" aria-controls="files-panel" aria-orientation="vertical" title="Drag to resize the Files panel"></div>
+    <div class="sidebar-inner" id="sidebar"></div>
+  </aside>
   <main id="main" tabindex="-1"><p class="hint">Loading worktrees…</p></main>
   <aside class="rail" id="rail-panel" aria-label="Review comments"><div class="rail-inner" id="rail"></div></aside>
 </div>
 <button type="button" class="edge-tab edge-files" id="files-edge" data-act="toggle-files" aria-label="Show file panel" title="Show file panel" aria-controls="files-panel" hidden></button>
 <button type="button" class="edge-tab edge-rail" id="rail-edge" data-act="toggle-rail" aria-label="Show review panel" title="Show review panel" aria-controls="rail-panel" hidden></button>
-<div class="mobile-submit" id="mobile-submit" hidden></div>
+<div class="review-submit" id="review-submit" hidden></div>
 <div id="selection"></div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <dialog id="dialog"></dialog>

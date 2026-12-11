@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { Value } from "typebox/value";
+import { fakePi } from "../../../../tests/fake-pi.ts";
 import { parseSubagentSettings } from "../config.ts";
 import { DELEGATE, parseDefinition } from "../definitions.ts";
 import { createSubagentRuntime, type ChildSession } from "../run.ts";
@@ -24,10 +26,29 @@ test("hidden definitions stay out of advertised subagent definitions", () => {
     runtime: () => assert.fail("runtime is not used"),
     definitions: () => definitions,
     canLaunch: true,
-    maxLiveRuns: 3,
+    settings: parseSubagentSettings({}).value,
   });
   assert.match(event.systemPromptOptions.sections.subagent_definitions ?? "", /delegate/);
   assert.doesNotMatch(event.systemPromptOptions.sections.subagent_definitions ?? "", /inspect/);
+});
+
+test("missing or empty model allowlist keeps the free-form model field", () => {
+  for (const subagents of [{}, { allowedModels: [] }]) {
+    const pi = fakePi();
+    registerSubagentTools(pi, {
+      runtime: () => assert.fail("runtime is not used"),
+      definitions: () => definitions,
+      canLaunch: true,
+      settings: parseSubagentSettings({ subagents }).value,
+    });
+    const schema = pi.tools.find(tool => tool.name === "subagent")?.parameters;
+    assert.ok(schema);
+    const launch = { label: "Read file", task: "Inspect a file" };
+    assert.ok(Value.Check(schema, launch));
+    assert.ok(Value.Check(schema, { ...launch, model: "provider/model" }));
+    assert.ok(Value.Check(schema, { ...launch, model: "bare-id" }));
+    assert.ok(!Value.Check(schema, { ...launch, model: 1 }));
+  }
 });
 
 const session = (): ChildSession => ({

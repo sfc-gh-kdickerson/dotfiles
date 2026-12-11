@@ -26,6 +26,7 @@ test("runtime and preview settings have validated defaults and overrides", () =>
   const read = (subagents: unknown) => parseSubagentSettings({ subagents });
   assert.deepEqual(read(undefined), {
     value: {
+      allowedModels: [],
       blockedModels: [],
       maxDepth: 2,
       quietAfterSeconds: 300,
@@ -41,12 +42,14 @@ test("runtime and preview settings have validated defaults and overrides", () =>
       maxLiveRuns: 7,
       maxDepth: 3,
       quietAfterSeconds: 0,
+      allowedModels: ["q/n", "p/m", "q/n"],
       blockedModels: [{ model: "p/m", message: "Use q/n." }],
       maxRetainedRuns: 5,
       transcripts: "memory",
       activityWidget: { maxRuns: 2, outputLayout: "inline", stackedPreviewLines: 5, contextThreshold: 90 },
     }).value,
     {
+      allowedModels: ["p/m", "q/n"],
       blockedModels: [{ model: "p/m", message: "Use q/n." }],
       maxDepth: 3,
       quietAfterSeconds: 0,
@@ -62,6 +65,7 @@ test("runtime and preview settings have validated defaults and overrides", () =>
     { defaultModel: "" },
     { defaultModel: " " },
     { defaultModel: 3 },
+    { allowedModels: ["bare"] },
     { maxLiveRuns: 0 },
     { maxDepth: 2.5 },
     { quietAfterSeconds: -1 },

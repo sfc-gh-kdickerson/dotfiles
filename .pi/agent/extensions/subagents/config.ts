@@ -11,6 +11,11 @@ export const subagentSettings = section(
           "Model for subagents whose request and definition name none (`provider/model` or a unique model ID); the parent's model when unset",
       }),
     ),
+    allowedModels: Type.Array(Type.String({ pattern: "^[^/\\s]+/\\S+$" }), {
+      default: [],
+      description:
+        "Allowed subagent models as exact `provider/model` IDs. A non-empty list limits all launches and supplies the tool's model choices; empty means unrestricted by this setting.",
+    }),
     blockedModels: Type.Array(
       Type.Object({
         model: Type.String({ pattern: "\\S", description: "`provider/model`, or a bare model ID to block it on every provider" }),
@@ -56,5 +61,14 @@ export const parseSubagentSettings = (settings: unknown): Read<typeof subagentSe
   const read = decodeSection(subagentSettings, settings);
   const model = read.value.defaultModel?.trim();
   const { defaultModel: _, ...rest } = read.value;
-  return { ...read, value: model ? { ...rest, defaultModel: model } : rest };
+  const value = { ...rest, allowedModels: [...new Set(rest.allowedModels)].sort() };
+  return { ...read, value: model ? { ...value, defaultModel: model } : value };
+};
+
+export type BlockedModel = Readonly<SubagentSettings["blockedModels"][number]>;
+
+/** Blocklist entries may match a qualified ID or the bare ID on every provider. */
+export const findBlockedModel = (qualified: string, blocked: readonly BlockedModel[]): BlockedModel | undefined => {
+  const id = qualified.slice(qualified.indexOf("/") + 1);
+  return blocked.find(entry => entry.model === qualified || entry.model === id);
 };

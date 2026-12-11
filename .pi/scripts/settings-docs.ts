@@ -6,6 +6,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { subagentSettings } from "../agent/extensions/subagents/config.ts";
+import { btwSettings } from "../agent/extensions/btw/config.ts";
 import { settings as codeBlocks } from "../agent/extensions/code-blocks.ts";
 import { codemodeSettings } from "../agent/extensions/codemode-view/index.ts";
 import { composerSettings } from "../agent/extensions/composer/config.ts";
@@ -32,6 +33,7 @@ import { workDockSettings } from "../agent/extensions/work-dock/config.ts";
 
 export const sections: readonly Section[] = [
   subagentSettings,
+  btwSettings,
   changedFilesSettings,
   codeBlocks,
   codemodeSettings,

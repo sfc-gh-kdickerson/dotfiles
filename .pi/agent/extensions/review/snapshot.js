@@ -203,12 +203,7 @@ export function createSnapshot(view) {
     openFile(path, { focus = true, fragment = "", remember = true } = {}) {
       view.resetSelection();
       state.reattach = null;
-      const parts = view.fileInfo(path).dir.split("/").slice(0, -1);
-      let folder = "";
-      for (const part of parts) {
-        folder += `${part}/`;
-        view.folderStates.set(view.folderKey(folder), true);
-      }
+      view.expandFileParents(path);
       if (view.codeMode()) {
         state.file = path;
         if (view.folded().delete(path)) {

@@ -19,6 +19,7 @@ import {
   type ExtensionFactory,
   type McpExtensionOptions,
 } from "@earendil-works/pi-coding-agent";
+import { findBlockedModel, type BlockedModel } from "./config.ts";
 import { EMPTY_DENIALS, inheritDenials, type Denials } from "./definitions.ts";
 import type { Activity } from "./registry.ts";
 import type { ChildSession, SpawnRequest } from "./run.ts";
@@ -68,12 +69,6 @@ const resolveModel = (reference: string | undefined, context: ChildContext) => {
   if (matches.length === 1) return matches[0];
   throw new Error(matches.length ? `Ambiguous model ${reference}; use provider/model` : `Unknown model ${reference}`);
 };
-
-export type BlockedModel = { readonly model: string; readonly message?: string };
-
-/** The entry of `blocked` that names the model, by `provider/model` or by bare model ID. */
-export const findBlockedModel = (model: { provider: string; id: string }, blocked: readonly BlockedModel[]): BlockedModel | undefined =>
-  blocked.find(entry => entry.model === `${model.provider}/${model.id}` || entry.model === model.id);
 
 const modelActivity = (session: AgentSession): Activity => ({
   status: "Thinking…",
@@ -242,10 +237,12 @@ export const createChild = async (
     piAgentDir,
     controls,
     transcripts = "persist",
+    allowedModels = [],
     blockedModels = [],
     mcp: mcpOptions = {},
   }: {
     piAgentDir: string;
+    allowedModels?: readonly string[];
     blockedModels?: readonly BlockedModel[];
     controls: (deny: Denials) => ExtensionFactory;
     transcripts?: Transcripts;
@@ -253,9 +250,14 @@ export const createChild = async (
   },
 ): Promise<ChildSession> => {
   const model = resolveModel(request.model ?? request.definition.model, request.context);
-  const blocked = model && findBlockedModel(model, blockedModels);
-  if (model && blocked)
-    throw new Error(`Model ${model.provider}/${model.id} is blocked for subagents. ${blocked.message ?? "Pick another model."}`);
+  const qualified = model && `${model.provider}/${model.id}`;
+  const blocked = qualified ? findBlockedModel(qualified, blockedModels) : undefined;
+  if (blocked) throw new Error(`Model ${qualified} is blocked for subagents. ${blocked.message ?? "Pick another model."}`);
+  if (allowedModels.length) {
+    if (!qualified)
+      throw new Error("No model resolved for this subagent. Set subagents.defaultModel to an allowed model in settings.json.");
+    if (!allowedModels.includes(qualified)) throw new Error(`Model ${qualified} is not in subagents.allowedModels in settings.json.`);
+  }
   const cwd = realpathSync(request.run.cwd);
   if (!statSync(cwd).isDirectory()) throw new Error(`Not a directory: ${cwd}`);
   const settings = SettingsManager.create(cwd, piAgentDir, { projectTrusted: false });

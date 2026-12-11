@@ -216,11 +216,26 @@ svg {
   min-width: 0;
 }
 .sidebar {
+  position: relative;
   border-right: 1px solid var(--line);
   padding: 20px 12px;
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+.files-resize {
+  position: absolute;
+  inset: 0 -5px 0 auto;
+  width: 9px;
+  z-index: 5;
+  cursor: col-resize;
+  touch-action: none;
+}
+.files-resize:is(:hover, :active, :focus-visible)::after {
+  content: "";
+  position: absolute;
+  inset: 0 3px;
+  background: var(--blue);
 }
 .rail {
   border-left: 1px solid var(--line);
@@ -1520,6 +1535,9 @@ textarea::placeholder {
     border-right: 0;
     border-bottom: 1px solid var(--line);
   }
+  .files-resize {
+    display: none;
+  }
   .sidebar-inner {
     position: static;
     gap: 5px;
@@ -1713,28 +1731,32 @@ html {
     opacity: 1;
   }
 }
-.mobile-submit {
+.review-submit {
+  position: fixed;
+  inset: auto 20px 12px auto;
+  z-index: 5;
+  display: flex;
+  justify-content: flex-end;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 4px;
+  background: var(--surface);
+}
+.review-submit[hidden] {
   display: none;
 }
+body:has(.review-submit:not([hidden])) {
+  padding-bottom: 56px;
+}
+.review-submit:not([hidden]) ~ .toast {
+  margin-bottom: 55px;
+}
 @media (max-width: 810px) {
-  body {
-    padding-bottom: 56px;
-  }
-  .mobile-submit {
-    position: fixed;
+  .review-submit {
     inset: auto 0 0;
-    z-index: 3;
-    display: flex;
-    justify-content: flex-end;
-    border-top: 1px solid var(--line);
+    border-width: 1px 0 0;
+    border-radius: 0;
     padding: 8px 14px;
-    background: var(--surface);
-  }
-  .mobile-submit[hidden] {
-    display: none;
-  }
-  .toast {
-    margin-bottom: 55px;
   }
 }
 .file-card:not([data-no-wrap]) .diff {

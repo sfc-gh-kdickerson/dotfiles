@@ -80,12 +80,13 @@ const activeToolSummary = (tools: NonNullable<Activity["activeTools"]>, now: num
   return calls.join(", ");
 };
 
+export type QuietDetails = { duration: string; path: string; lines: readonly string[] };
+
 export const describeQuietRun = <Session>(run: LiveRun<Session>, root: LiveRun<Session>, path: string, quietFor: number) => {
   const progress = lastProgress(run);
   const now = progress.at + quietFor;
   const tools = run.state === "running" ? (run.activity.activeTools ?? []) : [];
-  return [
-    `Subagent quiet for ${elapsed(quietFor)}: ${bounded(path, 240)}`,
+  const lines = [
     `Run ID: ${root.id}`,
     ...(root.id === run.id ? [] : [`Quiet child run ID: ${run.id}`]),
     `Last progress: ${bounded(progress.detail, 120)}.`,
@@ -93,7 +94,10 @@ export const describeQuietRun = <Session>(run: LiveRun<Session>, root: LiveRun<S
     run.id !== root.id || !root.background
       ? "Use /subagents to inspect the run."
       : "Use subagent_status with includeActions to inspect the recent tool calls.",
-  ].join("\n");
+  ];
+  const details: QuietDetails = { duration: elapsed(quietFor), path: bounded(path, 240), lines };
+  const content = [`Subagent quiet for ${details.duration}: ${details.path}`, ...details.lines].join("\n");
+  return { content, details };
 };
 
 export const describeRunStatus = <Session>(run: Run<Session>, now: number, includeOutput: boolean, actions?: Messages): string => {

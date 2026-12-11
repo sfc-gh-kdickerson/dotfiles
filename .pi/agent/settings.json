@@ -22,14 +22,12 @@
     "npm:pi-web-search",
     "npm:billion-context-pi@0.1.83-pr.692.512",
     "npm:@narumitw/pi-tool",
-    "npm:@narumitw/pi-btw",
     "npm:@narumitw/pi-usage"
   ],
   "extensionChangelogVersions": {
     "{\"source\":\"npm:@aliou/pi-processes\",\"scope\":\"user\"}": "0.13.9",
     "{\"source\":\"npm:@narumitw/pi-stamp\",\"scope\":\"user\"}": "0.54.3",
     "{\"source\":\"npm:@narumitw/pi-tool\",\"scope\":\"user\"}": "0.4.4",
-    "{\"source\":\"npm:@narumitw/pi-btw\",\"scope\":\"user\"}": "0.63.9",
     "{\"source\":\"npm:@narumitw/pi-usage\",\"scope\":\"user\"}": "0.70.0"
   },
   "editorPaddingX": 1,

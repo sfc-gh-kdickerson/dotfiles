@@ -11,6 +11,7 @@ import { browseSubagents, inspectSubagent } from "./browser.ts";
 import { renderSubagentCompletion } from "./completion-notice.ts";
 import { parseSubagentSettings } from "./config.ts";
 import { loadDefinitions, type Definition } from "./definitions.ts";
+import { QUIET_MESSAGE, renderSubagentQuiet } from "./quiet-notice.ts";
 import { isLive } from "./registry.ts";
 import { listSaved } from "./saved.ts";
 import { createSubagentRuntime, type SubagentRuntime } from "./run.ts";
@@ -39,14 +40,16 @@ export default function subagents(pi: ExtensionAPI) {
     if (!current) throw new Error("Subagents are not available for this session");
     return current.runtime;
   };
-  registerSubagentTools(pi, {
+  // Pi restores the session's active tool set before session_start.
+  const registerLaunch = registerSubagentTools(pi, {
     runtime,
     definitions: () => definitions,
     canLaunch: true,
-    maxLiveRuns: parseSubagentSettings(effectiveSettings(pi)).value.maxLiveRuns,
+    settings: parseSubagentSettings(effectiveSettings(pi)).value,
   });
   pi.registerMessageRenderer(QUESTION_MESSAGE, renderSupervisorQuestion);
   pi.registerMessageRenderer("subagents-complete", renderSubagentCompletion);
+  pi.registerMessageRenderer(QUIET_MESSAGE, renderSubagentQuiet);
   pi.registerEntryRenderer(ANSWER_ENTRY, renderSupervisorAnswer);
   publishToolPresentation(pi.events, "subagent", {
     icon: "\u{f06a9}",
@@ -108,7 +111,7 @@ export default function subagents(pi: ExtensionAPI) {
           case "quiet":
             if (notice.background) {
               pi.sendMessage(
-                { customType: "subagents-quiet", content: notice.content, display: true },
+                { customType: QUIET_MESSAGE, content: notice.content, display: true, details: notice.details },
                 { triggerTurn: true, deliverAs: "followUp" },
               );
             } else ctx.ui.notify(notice.content, "warning");
@@ -121,6 +124,7 @@ export default function subagents(pi: ExtensionAPI) {
           {
             piAgentDir,
             transcripts: settings.transcripts,
+            allowedModels: settings.allowedModels,
             blockedModels: settings.blockedModels,
             controls:
               (deny): ExtensionFactory =>
@@ -132,7 +136,7 @@ export default function subagents(pi: ExtensionAPI) {
                   parentId: request.run.id,
                   deny,
                   canLaunch: request.run.depth < settings.maxDepth,
-                  maxLiveRuns: settings.maxLiveRuns,
+                  settings,
                   ask: request.ask,
                 });
               },
@@ -174,6 +178,7 @@ export default function subagents(pi: ExtensionAPI) {
         await instance.shutdown();
       },
     };
+    registerLaunch(settings);
   });
   pi.on("session_shutdown", async () => {
     const active = current;
