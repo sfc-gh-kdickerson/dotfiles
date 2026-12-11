@@ -1,0 +1,100 @@
+#!/bin/zsh
+# Launch a dedicated, isolated Google Chrome instance for Playwright MCP agents.
+# Uses a persistent --user-data-dir so enterprise SSO / Okta / GitHub cookies
+# survive restarts while keeping your daily Chrome completely untouched.
+
+set -u
+
+PORT="${AGENT_CHROME_PORT:-9222}"
+PROFILE_DIR="${AGENT_CHROME_DIR:-$HOME/.local/share/chrome-agent}"
+CHROME_APP="/Applications/Google Chrome.app"
+
+cdp_http_code() {
+  curl -s -o /dev/null -w '%{http_code}' -m 1 "http://127.0.0.1:${PORT}/json/version" 2>/dev/null || print -r -- "000"
+}
+
+cmd_start() {
+  local code i
+  code="$(cdp_http_code)"
+  if [[ "$code" == "200" ]]; then
+    print -r -- "agent-chrome: already running on http://127.0.0.1:${PORT} (profile: ${PROFILE_DIR})"
+    return 0
+  fi
+  if [[ "$code" == "404" ]]; then
+    print -r -- "agent-chrome: port ${PORT} is already held by another Chrome instance (likely chrome://inspect/#remote-debugging in your daily Chrome)." >&2
+    print -r -- "agent-chrome: turn off remote debugging in your daily Chrome, then re-run agent-chrome." >&2
+    return 1
+  fi
+  if lsof -nP -iTCP:"${PORT}" -sTCP:LISTEN >/dev/null 2>&1; then
+    print -r -- "agent-chrome: port ${PORT} is already in use by another process" >&2
+    lsof -nP -iTCP:"${PORT}" -sTCP:LISTEN >&2
+    return 1
+  fi
+
+  mkdir -p "$PROFILE_DIR"
+  open -na "$CHROME_APP" --args \
+    --user-data-dir="$PROFILE_DIR" \
+    --remote-debugging-port="$PORT" \
+    --disable-backgrounding-occluded-windows \
+    --no-first-run \
+    --no-default-browser-check || return 1
+
+  for i in {1..40}; do
+    if [[ "$(cdp_http_code)" == "200" ]]; then
+      print -r -- "agent-chrome: ready on http://127.0.0.1:${PORT} (profile: ${PROFILE_DIR})"
+      return 0
+    fi
+    sleep 0.2
+  done
+  print -r -- "agent-chrome: launched, but http://127.0.0.1:${PORT}/json/version did not respond in time" >&2
+  return 1
+}
+
+cmd_status() {
+  local code
+  code="$(cdp_http_code)"
+  if [[ "$code" == "200" ]]; then
+    print -r -- "agent-chrome: running on http://127.0.0.1:${PORT} (profile: ${PROFILE_DIR})"
+    curl -s -m 2 "http://127.0.0.1:${PORT}/json/version" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+print("browser:", d.get("Browser"))
+' 2>/dev/null || true
+    curl -s -m 2 "http://127.0.0.1:${PORT}/json/list" | python3 -c '
+import json, sys
+pages = [t for t in json.load(sys.stdin) if t.get("type") == "page"]
+print("open pages:", len(pages))
+' 2>/dev/null || true
+    return 0
+  fi
+  if [[ "$code" == "404" ]]; then
+    print -r -- "agent-chrome: port ${PORT} is held by daily Chrome (chrome://inspect/#remote-debugging), not agent-chrome"
+    return 1
+  fi
+  print -r -- "agent-chrome: not running (profile: ${PROFILE_DIR})"
+  return 1
+}
+
+cmd_stop() {
+  local pids
+  pids=("${(@f)$(pgrep -f -- "--user-data-dir=${PROFILE_DIR}" 2>/dev/null || true)}")
+  pids=(${pids:#})
+  if (( ${#pids} == 0 )); then
+    print -r -- "agent-chrome: not running"
+    return 0
+  fi
+  kill "${pids[@]}" 2>/dev/null || true
+  print -r -- "agent-chrome: stopped (${#pids} processes)"
+}
+
+usage() {
+  print -r -- "usage: agent-chrome [start|status|stop]" >&2
+}
+
+case "${1:-start}" in
+  start) cmd_start ;;
+  status) cmd_status ;;
+  stop) cmd_stop ;;
+  -h|--help) usage ;;
+  *) usage; exit 1 ;;
+esac

@@ -22,3 +22,7 @@
 .zprofile.local
 .config/tmux/local.conf
 .config/sketchybar/events.local.sh
+
+# Pi: work-only config (internal gateway URL, MCP server names).
+.pi/agent/models.json
+.pi/agent/mcp.json

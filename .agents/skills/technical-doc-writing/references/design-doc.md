@@ -31,9 +31,13 @@ it stops scope creep in review and tells the implementer where the edges are.
 
 ## Proposed design
 The meat. Architecture, key components, data flow, interfaces, and the
-decisions that matter. Draw the architecture (mermaid in Markdown); name the
-actual components and show the actual shapes. A paragraph that only
-*describes* the topology is the wrong medium.
+decisions that matter. Show the architecture in a figure; name the actual
+components and show the actual shapes. Mermaid is fine when the destination
+reliably renders it. For a substantive figure headed to a destination without
+Mermaid support, use an editable standalone HTML visualization beside the doc
+(inline SVG is fine), and embed a rendered PNG with meaningful alt text via a
+Markdown image link. Inspect it at the document's rendered width. A paragraph
+that only *describes* the topology is the wrong medium.
 
 For anything a reader has to both *use* and *build*, separate two altitudes (the
 Rust RFC template's guide-level vs reference-level split): first explain it as if
@@ -86,7 +90,7 @@ Optional: an appendix for detailed benchmarks, schemas, or derivations that woul
 - **Unfalsifiable claims.** "This will scale," "this is more maintainable." Attach a number or a mechanism, or cut the claim.
 - **No rollout / backout.** A design that can't be turned off or migrated to isn't finished.
 - **Decision buried.** The recommendation is on page 6. Put it in the summary.
-- **Prose where a picture would do.** Architecture described in paragraphs, alternatives as sequential essays. Draw the flow; table the tradeoff.
+- **Prose where a picture would do.** Architecture described in paragraphs, alternatives as sequential essays. Use a figure for substantive flows and a table for tradeoffs.
 - **Table exhaustion.** The inverse: leftover facts stuffed into adjacent two-column grids, or a "notes" table that was a paragraph. One comparison table is enough; caveats stay in sentences.
 
 ## How a reviewer grades it

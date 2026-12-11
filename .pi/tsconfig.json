@@ -16,6 +16,6 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "include": ["agent/extensions/**/*.ts", "tests/**/*.ts", "scripts/**/*.ts"],
+  "include": ["agent/extensions/**/*.ts", "agent/work-extensions/**/*.ts", "tests/**/*.ts", "scripts/**/*.ts"],
   "exclude": ["**/node_modules"]
 }

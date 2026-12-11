@@ -7,6 +7,10 @@
       },
       {
         "command": "hooks/agent-status.sh"
+      },
+      {
+        "command": "/bin/sh -c ': snowboard-hook; [ -n \"${SNOWBOARD_SNOWCODE:-}${SNOWBOARD_RUN:-}\" ] && exit 0; f=\"$HOME/.snowboard/$(cat \"$HOME/.snowboard/current\" 2>/dev/null)/hook.mjs\"; [ -r \"$f\" ] && node \"$f\" v1 cursor sessionStart >/dev/null 2>&1; exit 0'",
+        "timeout": 10
       }
     ],
     "sessionEnd": [
@@ -15,26 +19,82 @@
       },
       {
         "command": "hooks/agent-status.sh"
+      },
+      {
+        "command": "/bin/sh -c ': snowboard-hook; [ -n \"${SNOWBOARD_SNOWCODE:-}${SNOWBOARD_RUN:-}\" ] && exit 0; f=\"$HOME/.snowboard/$(cat \"$HOME/.snowboard/current\" 2>/dev/null)/hook.mjs\"; [ -r \"$f\" ] && node \"$f\" v1 cursor sessionEnd >/dev/null 2>&1; exit 0'",
+        "timeout": 10
       }
     ],
     "beforeSubmitPrompt": [
       {
         "command": "hooks/agent-status.sh"
+      },
+      {
+        "command": "/bin/sh -c ': snowboard-hook; [ -n \"${SNOWBOARD_SNOWCODE:-}${SNOWBOARD_RUN:-}\" ] && exit 0; f=\"$HOME/.snowboard/$(cat \"$HOME/.snowboard/current\" 2>/dev/null)/hook.mjs\"; [ -r \"$f\" ] && node \"$f\" v1 cursor beforeSubmitPrompt >/dev/null 2>&1; exit 0'",
+        "timeout": 10
       }
     ],
     "preToolUse": [
       {
         "command": "hooks/agent-status.sh"
+      },
+      {
+        "command": "/bin/sh -c ': snowboard-hook; [ -n \"${SNOWBOARD_SNOWCODE:-}${SNOWBOARD_RUN:-}\" ] && exit 0; f=\"$HOME/.snowboard/$(cat \"$HOME/.snowboard/current\" 2>/dev/null)/hook.mjs\"; [ -r \"$f\" ] && node \"$f\" v1 cursor preToolUse >/dev/null 2>&1; exit 0'",
+        "timeout": 10
       }
     ],
     "afterAgentResponse": [
       {
         "command": "hooks/agent-status.sh"
+      },
+      {
+        "command": "/bin/sh -c ': snowboard-hook; [ -n \"${SNOWBOARD_SNOWCODE:-}${SNOWBOARD_RUN:-}\" ] && exit 0; f=\"$HOME/.snowboard/$(cat \"$HOME/.snowboard/current\" 2>/dev/null)/hook.mjs\"; [ -r \"$f\" ] && node \"$f\" v1 cursor afterAgentResponse >/dev/null 2>&1; exit 0'",
+        "timeout": 10
       }
     ],
     "stop": [
       {
         "command": "hooks/agent-status.sh"
+      },
+      {
+        "command": "/bin/sh -c ': snowboard-hook; [ -n \"${SNOWBOARD_SNOWCODE:-}${SNOWBOARD_RUN:-}\" ] && exit 0; f=\"$HOME/.snowboard/$(cat \"$HOME/.snowboard/current\" 2>/dev/null)/hook.mjs\"; [ -r \"$f\" ] && node \"$f\" v1 cursor stop >/dev/null 2>&1; exit 0'",
+        "timeout": 10
+      }
+    ],
+    "postToolUse": [
+      {
+        "command": "/bin/sh -c ': snowboard-hook; [ -n \"${SNOWBOARD_SNOWCODE:-}${SNOWBOARD_RUN:-}\" ] && exit 0; f=\"$HOME/.snowboard/$(cat \"$HOME/.snowboard/current\" 2>/dev/null)/hook.mjs\"; [ -r \"$f\" ] && node \"$f\" v1 cursor postToolUse >/dev/null 2>&1; exit 0'",
+        "timeout": 10
+      }
+    ],
+    "postToolUseFailure": [
+      {
+        "command": "/bin/sh -c ': snowboard-hook; [ -n \"${SNOWBOARD_SNOWCODE:-}${SNOWBOARD_RUN:-}\" ] && exit 0; f=\"$HOME/.snowboard/$(cat \"$HOME/.snowboard/current\" 2>/dev/null)/hook.mjs\"; [ -r \"$f\" ] && node \"$f\" v1 cursor postToolUseFailure >/dev/null 2>&1; exit 0'",
+        "timeout": 10
+      }
+    ],
+    "afterAgentThought": [
+      {
+        "command": "/bin/sh -c ': snowboard-hook; [ -n \"${SNOWBOARD_SNOWCODE:-}${SNOWBOARD_RUN:-}\" ] && exit 0; f=\"$HOME/.snowboard/$(cat \"$HOME/.snowboard/current\" 2>/dev/null)/hook.mjs\"; [ -r \"$f\" ] && node \"$f\" v1 cursor afterAgentThought >/dev/null 2>&1; exit 0'",
+        "timeout": 10
+      }
+    ],
+    "subagentStart": [
+      {
+        "command": "/bin/sh -c ': snowboard-hook; [ -n \"${SNOWBOARD_SNOWCODE:-}${SNOWBOARD_RUN:-}\" ] && exit 0; f=\"$HOME/.snowboard/$(cat \"$HOME/.snowboard/current\" 2>/dev/null)/hook.mjs\"; [ -r \"$f\" ] && node \"$f\" v1 cursor subagentStart >/dev/null 2>&1; exit 0'",
+        "timeout": 10
+      }
+    ],
+    "subagentStop": [
+      {
+        "command": "/bin/sh -c ': snowboard-hook; [ -n \"${SNOWBOARD_SNOWCODE:-}${SNOWBOARD_RUN:-}\" ] && exit 0; f=\"$HOME/.snowboard/$(cat \"$HOME/.snowboard/current\" 2>/dev/null)/hook.mjs\"; [ -r \"$f\" ] && node \"$f\" v1 cursor subagentStop >/dev/null 2>&1; exit 0'",
+        "timeout": 10
+      }
+    ],
+    "preCompact": [
+      {
+        "command": "/bin/sh -c ': snowboard-hook; [ -n \"${SNOWBOARD_SNOWCODE:-}${SNOWBOARD_RUN:-}\" ] && exit 0; f=\"$HOME/.snowboard/$(cat \"$HOME/.snowboard/current\" 2>/dev/null)/hook.mjs\"; [ -r \"$f\" ] && node \"$f\" v1 cursor preCompact >/dev/null 2>&1; exit 0'",
+        "timeout": 10
       }
     ]
   }
