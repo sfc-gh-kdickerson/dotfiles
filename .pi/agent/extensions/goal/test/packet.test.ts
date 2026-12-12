@@ -230,14 +230,16 @@ test("a citation-heavy criterion cannot crowd out the other criteria by going fi
     }
   }));
 
-test("on-demand evidence opens only cited refs and ranges, inside the workspace", async () =>
+test("external file evidence is cited, range-bounded, and loaded only on demand", async () =>
   temp(async outside =>
     temp(async cwd => {
       const secret = join(outside, "outside.txt");
-      await writeFile(secret, "outside");
+      const secretLines = Array.from({ length: 17 }, (_, index) => `external-line-${index + 1}`);
+      await writeFile(secret, secretLines.join("\n"));
       await symlink(secret, join(cwd, "escape.txt"));
       await writeFile(join(cwd, "fix.ts"), "first\nsecond\nthird");
-      const refs = ["fix.ts:1", secret, "../outside.txt", "escape.txt", "entry:prior-verdict"];
+      const externalRef = `${secret}:1-15`;
+      const refs = ["fix.ts:1-3", externalRef, "../outside.txt", "escape.txt:1-15", "entry:prior-verdict"];
       const branch: SessionEntry[] = [
         {
           type: "message",
@@ -254,12 +256,31 @@ test("on-demand evidence opens only cited refs and ranges, inside the workspace"
           },
         },
       ];
-      const read = evidenceReader({ proposal: { ...proposal, evidence: [{ ...proposal.evidence[0]!, refs }] }, cwd, branch });
-      const result = JSON.parse(await read({ ref: "fix.ts:1", startLine: 2, endLine: 3 }));
-      assert.equal(result.excerpt, "2: second\n3: third");
+      const citedProposal = { ...proposal, evidence: [{ ...proposal.evidence[0]!, refs }] };
+      const packetResult = await packet(cwd, refs, { branch });
+      assert.ok(packetResult.text.includes(externalRef));
+      assert.doesNotMatch(packetResult.text, /external-line-/u);
+      assert.match(packetResult.omissions.join(" "), /External file contents are loaded on demand only/);
+
+      const read = evidenceReader({ proposal: citedProposal, cwd, branch });
+      const workspaceExcerpt = JSON.parse(await read({ ref: "fix.ts:1-3", startLine: 2, endLine: 3 }));
+      assert.equal(workspaceExcerpt.excerpt, "2: second\n3: third");
+      const citedExcerpt = JSON.parse(await read({ ref: externalRef }));
+      assert.equal(
+        citedExcerpt.excerpt,
+        secretLines
+          .slice(0, 15)
+          .map((line, index) => `${index + 1}: ${line}`)
+          .join("\n"),
+      );
+      assert.doesNotMatch(citedExcerpt.excerpt, /external-line-16|external-line-17/u);
+      const narrowerExcerpt = JSON.parse(await read({ ref: externalRef, startLine: 4, endLine: 5 }));
+      assert.equal(narrowerExcerpt.excerpt, "4: external-line-4\n5: external-line-5");
+      await assert.rejects(read({ ref: externalRef, startLine: 1, endLine: 16 }), /within cited lines 1-15/);
+      await assert.rejects(read({ ref: secret }), /only references cited/i);
       await assert.rejects(read({ ref: "fix.ts" }), /only references cited/i);
-      for (const ref of [secret, "../outside.txt", "escape.txt"]) await assert.rejects(read({ ref }), /inside the workspace/);
-      await assert.rejects(read({ ref: "fix.ts:1", startLine: 1, endLine: 201 }), /at most 200 lines/);
+      for (const ref of ["../outside.txt", "escape.txt:1-15"]) await assert.rejects(read({ ref }), /inside the workspace/);
+      await assert.rejects(read({ ref: "fix.ts:1-3", startLine: 1, endLine: 201 }), /at most 200 lines/);
       await assert.rejects(read({ ref: "entry:prior-verdict" }), /not evidence/);
     }),
   ));

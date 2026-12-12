@@ -8,7 +8,7 @@ import { textOf } from "../lib/text.ts";
 import type { Definition, Goal, Proposal } from "./state.ts";
 
 export type Packet = { text: string; chars: number; omissions: string[]; fits: boolean };
-type Source = { ref: string; provenance: string; excerpt: string; omission?: string };
+type Source = { ref: string; provenance: string; excerpt: string; omission?: string; onDemand?: boolean };
 type LineRange = { startLine: number; endLine: number };
 export type EvidenceQuery = { ref: string } & (LineRange | { startLine?: undefined; endLine?: undefined });
 export type EvidenceReader = (query: EvidenceQuery, signal?: AbortSignal) => Promise<string>;
@@ -17,6 +17,11 @@ const maxExcerptChars = 5000;
 const maxReadChars = 6000;
 const maxLines = 200;
 
+const within = (root: string, path: string) => {
+  const rel = relative(root, path);
+  return !rel || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+};
+
 const workspacePath = (cwd: string, path: string) => {
   const absolute = resolve(cwd, path);
   const rel = relative(cwd, absolute);
@@ -24,17 +29,47 @@ const workspacePath = (cwd: string, path: string) => {
   return { absolute, rel };
 };
 
-const fileExcerpt = async (ref: string, cwd: string, signal?: AbortSignal, range?: LineRange): Promise<Source> => {
+const parseFileRef = (ref: string) => {
   const match = /^(.*?):L?(\d+)(?:-L?(\d+))?$/u.exec(ref);
   const path = (match?.[1] ?? ref).replace(/^@/u, "");
-  const start = range?.startLine ?? Number(match?.[2] ?? 1);
-  const end = range?.endLine ?? Number(match?.[3] ?? (match ? start : start + 119));
-  if (start < 1 || end < start || !Number.isSafeInteger(end)) throw new Error("invalid line range");
+  const citedRange = match ? { startLine: Number(match[2]), endLine: Number(match[3] ?? match[2]) } : undefined;
+  if (
+    citedRange &&
+    (!Number.isSafeInteger(citedRange.startLine) ||
+      !Number.isSafeInteger(citedRange.endLine) ||
+      citedRange.startLine < 1 ||
+      citedRange.endLine < citedRange.startLine)
+  )
+    throw new Error("invalid line range");
+  return { path, citedRange };
+};
+
+const fileExcerpt = async (ref: string, cwd: string, signal?: AbortSignal, range?: LineRange, loadExternal = false): Promise<Source> => {
+  const { path, citedRange } = parseFileRef(ref);
+  const selected = range ?? citedRange ?? { startLine: 1, endLine: 120 };
+  const { startLine: start, endLine: end } = selected;
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 1 || end < start) throw new Error("invalid line range");
+  if (citedRange && (start < citedRange.startLine || end > citedRange.endLine))
+    throw new Error(`requested line range must stay within cited lines ${citedRange.startLine}-${citedRange.endLine}`);
   signal?.throwIfAborted();
-  const absolute = workspacePath(cwd, path).absolute;
+  const absolute = isAbsolute(path) ? resolve(path) : resolve(cwd, path);
+  const lexicalInWorkspace = within(resolve(cwd), absolute);
+  if (!isAbsolute(path) && !lexicalInWorkspace) throw new Error("path must be inside the workspace or cited by an absolute external path");
+  const workspaceRoot = await realpath(cwd);
   const canonical = await realpath(absolute);
-  workspacePath(await realpath(cwd), canonical);
+  const canonicalInWorkspace = within(workspaceRoot, canonical);
+  if (!canonicalInWorkspace && (!isAbsolute(path) || lexicalInWorkspace))
+    throw new Error("path must be inside the workspace or cited by an absolute external path");
   signal?.throwIfAborted();
+  if (!canonicalInWorkspace && !loadExternal) {
+    return {
+      ref,
+      provenance: `External file ${absolute}; lines ${start}-${end}; contents available only through read_evidence`,
+      omission: "External file contents are loaded on demand only",
+      excerpt: "",
+      onDemand: true,
+    };
+  }
   const file = await open(canonical, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
   try {
     const stat = await file.stat();
@@ -48,7 +83,8 @@ const fileExcerpt = async (ref: string, cwd: string, signal?: AbortSignal, range
     if (bytesRead < stat.size) lines.pop();
     if (start > lines.length) throw new Error("line range outside the readable file prefix");
     const stop = Math.min(end, start + maxLines - 1, lines.length);
-    const cut = range || match ? stop < end : stop < lines.length || bytesRead < stat.size;
+    const explicitRange = range !== undefined || citedRange !== undefined;
+    const cut = explicitRange ? stop < end : stop < lines.length || bytesRead < stat.size;
     return {
       ref,
       provenance: `Current file ${absolute}; lines ${start}-${stop}; read at ${new Date().toISOString()}`,
@@ -106,6 +142,7 @@ const sourceFor = async (
   messages: ReturnType<typeof projectBranch>,
   signal?: AbortSignal,
   range?: LineRange,
+  loadExternal = false,
 ): Promise<Source> => {
   signal?.throwIfAborted();
   let source: Source;
@@ -152,7 +189,7 @@ const sourceFor = async (
       provenance: `Current tracked worktree diff against HEAD for ${rel}; includes staged and unstaged changes`,
       excerpt: excerpt || "[No tracked changes against HEAD; untracked files require file references]",
     };
-  } else return fileExcerpt(ref, cwd, signal, range);
+  } else return fileExcerpt(ref, cwd, signal, range, loadExternal);
   if (!range) return source;
   const lines = source.excerpt.split("\n");
   if (range.startLine > lines.length) throw new Error("line range outside the evidence output");
@@ -209,7 +246,7 @@ export const evidenceReader = ({
     ) {
       throw new Error("Specify both startLine and endLine for a range of at most 200 lines.");
     }
-    const source = await sourceFor(ref, cwd, messages, signal, range);
+    const source = await sourceFor(ref, cwd, messages, signal, range, true);
     signal?.throwIfAborted();
     const excerpt = boundedSource(source, maxReadChars);
     if (!excerpt) throw new Error("Evidence metadata exceeds the read limit.");
@@ -270,6 +307,10 @@ export async function buildPacket(input: {
       seen.add(ref);
       try {
         const source = await sourceFor(ref, cwd, messages, signal);
+        if (source.onDemand) {
+          issues.set(ref, source.omission ?? "External file contents are loaded on demand only");
+          continue;
+        }
         const available = Math.floor((maxChars - text.length - footerReserve) / (round.length - index));
         const entry = boundedSource(source, Math.min(maxExcerptChars, available - 1), criteriaFor.get(ref));
         if (entry) {

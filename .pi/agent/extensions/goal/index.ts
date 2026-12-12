@@ -30,10 +30,19 @@ import {
   type Review,
   type Snapshot,
 } from "./state.ts";
-import { expandedProposalText, goalReceipt, phaseLabel, receiptText, renderGoal, reviewText } from "./view.ts";
+import {
+  expandedProposalText,
+  goalReceipt,
+  phaseLabel,
+  receiptText,
+  renderGoal,
+  renderVerdict,
+  reviewText,
+  type VerdictEntry,
+} from "./view.ts";
 
-const NOTICE = "goal-notice";
-type ToolDetails = { display: string; verification?: readonly string[] };
+const VERDICT = "goal-verdict";
+type ToolDetails = { display: string; verification?: readonly string[]; transcriptReceipt?: true };
 type Dependencies = { judge: typeof requestJudge; packet: typeof buildPacket };
 
 /** Goal state is durable; reminders enter the conversation only at idle boundaries. */
@@ -97,11 +106,7 @@ export function installGoalMode(pi: ExtensionAPI, dependencies: Partial<Dependen
 
   pi.registerEntryRenderer(STATE, () => undefined);
   pi.registerEntryRenderer(BUDGET, () => undefined);
-  pi.registerEntryRenderer(NOTICE, (entry, { expanded }, theme) => {
-    const data = entry.data as { text?: string } | undefined;
-    const text = multiline(data?.text ?? "Goal updated");
-    return new Text(theme.fg("muted", expanded ? text : inline(text.split("\n")[0])), 0, 0);
-  });
+  pi.registerEntryRenderer<VerdictEntry>(VERDICT, ({ data }, { expanded }, theme) => data && renderVerdict(data, expanded, theme));
   let offQueuedInput: (() => void) | undefined;
   pi.on("session_start", (_event, ctx) => {
     restore(ctx);
@@ -179,10 +184,12 @@ export function installGoalMode(pi: ExtensionAPI, dependencies: Partial<Dependen
   });
 
   publishToolPresentation(pi.events, "goal", {
-    collapsedReceipt: ({ output, status }) => {
-      if (status !== "ok") return undefined;
+    collapsedReceipt: ({ details, output, status }) => {
+      if (status !== "ok" || (details as ToolDetails | undefined)?.transcriptReceipt) return undefined;
       const line = output.split(/\r?\n/, 1)[0] ?? "";
-      const match = line.match(/^Goal receipt: (Verified|Failed|Unverified) · target: (.*?) · model: (.*?) · review: (.*?) · (reason|needed): (.*)$/);
+      const match = line.match(
+        /^Goal receipt: (Verified|Failed|Unverified) · target: (.*?) · model: (.*?) · review: (.*?) · (reason|needed): (.*)$/,
+      );
       if (!match) return undefined;
       const [, verdict, target, model, review, detailLabel, detail] = match;
       if (target === "not reviewed") return inline(`${verdict} · ${detail}`);
@@ -206,13 +213,19 @@ export function installGoalMode(pi: ExtensionAPI, dependencies: Partial<Dependen
     defaultActive: true,
     executionMode: "sequential",
     description:
-      "Define a goal started by the user with /goal, or propose its completion. Resolve open TODOs before proposing. Evidence refs: path:line-line, diff:path, tool:toolCallId, entry:sessionEntryId; no ref is a command. Call propose_completion on its own. Only the optional judge verifies completion; without it completion is unverified.",
+      "Define a goal started by the user with /goal, or propose its completion. Resolve open TODOs before proposing. Cite path:line-line (absolute for external files), diff:path, tool:toolCallId, or entry:sessionEntryId. References are never commands. Call propose_completion on its own. Only the optional judge verifies completion; without it completion is unverified.",
     promptSnippet: "Record goal criteria or submit completion evidence for optional verification",
     parameters: goalToolSchema,
     async execute(toolCallId, input, signal, onUpdate, ctx): Promise<AgentToolResult<ToolDetails>> {
-      const result = (text: string, display = text, terminate = false, verification?: readonly string[]): AgentToolResult<ToolDetails> => ({
+      const result = (
+        text: string,
+        display = text,
+        terminate = false,
+        verification?: readonly string[],
+        transcriptReceipt?: true,
+      ): AgentToolResult<ToolDetails> => ({
         content: [{ type: "text", text }],
-        details: { display, ...(verification ? { verification } : {}) },
+        details: { display, ...(verification ? { verification } : {}), ...(transcriptReceipt ? { transcriptReceipt } : {}) },
         ...(terminate ? { terminate: true } : {}),
       });
       if (!Value.Check(goalInputSchema, input))
@@ -266,6 +279,7 @@ ${goalReminder(goal)}`);
       if (tasks.length)
         return result(`Resolve these open TODO items before proposing completion:\n${todoText(tasks)}\n\n${goalReminder(goal)}`);
       const config = readSettings(pi, goalSettings, ctx).judge;
+      let transcriptReceipt: true | undefined;
       let review: Review = { result: { outcome: "disabled" }, packetChars: 0, omissions: [] };
       if (config.enabled && goal.reviews < 2) {
         const reviewIndex = goal.reviews + 1;
@@ -358,6 +372,14 @@ ${goalReminder(goal)}`);
             usage: judged.usage,
           };
         review.result = judged;
+        if (goal.reviews === reviewIndex) {
+          const detail = `${reviewText(review)}\n\n${proposal.summary}`;
+          pi.appendEntry<VerdictEntry>(VERDICT, {
+            receipt: goalReceipt(review, reviewIndex, verification),
+            details: expandedProposalText(input, detail, verification) ?? detail,
+          });
+          transcriptReceipt = true;
+        }
         if (
           judged.outcome === "verdict" &&
           (judged.verdict.verdict === "fail" || judged.verdict.verdict === "unverified") &&
@@ -373,6 +395,7 @@ ${goalReminder(goal)}`);
               undefined,
               false,
               verification,
+              transcriptReceipt,
             ),
             usage: judged.usage,
           };
@@ -386,12 +409,14 @@ ${goalReminder(goal)}`);
           `Goal ${phaseLabel(goal)}\n${inline(goal.originalRequest)}\n${receipt}\n${reviewText(review)}\n\n${proposal.summary}`,
           true,
           verification,
+          transcriptReceipt,
         ),
         ...(review.result.outcome !== "disabled" ? { usage: review.result.usage } : {}),
       };
     },
     renderCall: (args, theme) => new Text(theme.fg("toolTitle", `Goal · ${inline(args.action)}`), 0, 0),
     renderResult: (result, { expanded, isPartial }, theme, context) => {
+      if (!expanded && result.details?.transcriptReceipt) return new Text("", 0, 0);
       const text = result.details?.display ?? textOf(result.content, "\n");
       const evidence =
         expanded && !isPartial && !context.isError ? expandedProposalText(context.args, text, result.details?.verification) : undefined;

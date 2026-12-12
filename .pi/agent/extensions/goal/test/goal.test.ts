@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Api, Model } from "@earendil-works/pi-ai";
-import type { ExtensionCommandContext, ExtensionToolContext, SessionEntry, Theme } from "@earendil-works/pi-coding-agent";
+import {
+  initTheme,
+  type ExtensionCommandContext,
+  type ExtensionToolContext,
+  type SessionEntry,
+  type Theme,
+} from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { fakeCtx, fakePi } from "../../../../tests/fake-pi.ts";
 import { COLLECT, type DockProvider } from "../../work-dock/api.ts";
@@ -204,7 +210,7 @@ test("without a judge the proposal finishes unverified without user review", asy
   assert.deepEqual(h.pi.getActiveTools(), ["read", "todo", "goal"]);
 });
 
-test("expanding a goal receipt shows each citation, and its collapsed verdict survives replay", async () => {
+test("expanding a goal call shows each citation and older receipts still render on replay", async () => {
   const h = harness({
     enabled: true,
     judge: async () => ({ outcome: "verdict", model: "test/judge", verdict: { verdict: "unverified", target: 2, needed: "Test output" } }),
@@ -250,8 +256,7 @@ test("expanding a goal receipt shows each citation, and its collapsed verdict su
   const collapsedLayout = { ...layout, width: 120 };
   const collapsed = drawCall(id, collapsedLayout, "collapsed");
   assert.equal(collapsed.length, 1);
-  assert.match(collapsed[0]!, /Unverified c2 · judge · 2\/2 · needed: Test output/);
-  assert.doesNotMatch(collapsed[0]!, /Submitted evidence|tool:test-call/);
+  assert.doesNotMatch(collapsed[0]!, /Unverified|Submitted evidence|tool:test-call/);
 
   const replayStore = createCallStore(name => toolLevel(config, name));
   const replayRenderer = createCallRenderer(config, replayStore.view, collectToolPresentations(h.pi.events));
@@ -261,6 +266,48 @@ test("expanding a goal receipt shows each citation, and its collapsed verdict su
 
   store.observeRender("goal", observation, { ...result, details: { display: receipt(result) } });
   assert.match(drawCall(id, layout, "expanded").join("\n"), /Criterion 1[\s\S]*Criterion 2[\s\S]*Ref: tool:test-call/);
+});
+
+test("an unverified review and its verified retry each leave a standalone transcript verdict", async () => {
+  let round = 0;
+  const h = harness({
+    enabled: true,
+    judge: async () =>
+      ++round === 1 ? { ...pass, verdict: { verdict: "unverified", target: 2, needed: "Show the テスト output" } } : pass,
+  });
+  await start(h);
+  assert.equal((await h.call(proposed)).terminate, undefined);
+  assert.equal((await h.call(proposed)).terminate, true);
+  assert.equal(h.pi.messages.length, 1, "only the initial goal prompt enters model context");
+  assert.equal(h.pi.userMessages.length, 0);
+
+  initTheme("dark");
+  const theme = { fg: (_color: string, text: string) => text } as Theme;
+  const options = { expanded: false, keyText: () => "", keyHint: () => "" };
+  const expected = [
+    [" ▸ goal · unverified · 1/2 · criterion 2 · Show the テスト output"],
+    [" ▸ goal · verified · 2/2 · Evidence supports the requirements"],
+  ];
+  const draw = (source: typeof h, expanded = false, width = 100) => {
+    const renderer = source.pi.entryRenderers.get("goal-verdict")!;
+    return source.branch
+      .filter(entry => entry.type === "custom")
+      .filter(entry => entry.customType === "goal-verdict")
+      .map(entry => renderer(entry, { ...options, expanded }, theme)!.render(width));
+  };
+  assert.deepEqual(draw(h), expected);
+  const resumed = harness({ branch: structuredClone(h.branch) });
+  await resumed.pi.emit("session_start", {}, resumed.ctx);
+  assert.deepEqual(draw(resumed), expected);
+  assert.deepEqual(resumed.pi.messages, []);
+  assert.equal(draw(resumed, false, 31).length, 2);
+  for (const line of draw(resumed, false, 31).flat()) assert.ok(visibleWidth(line) <= 31);
+  for (const lines of draw(resumed, true, 44)) {
+    assert.match(lines[0]!, /^ ▾ goal · (unverified|verified)/);
+    assert.ok(lines.every(line => visibleWidth(line) <= 44));
+    assert.ok(lines.slice(1).every(line => /^ [│╰] /.test(line)));
+    assert.match(lines.join("\n"), /Judge model: test\/judge[\s\S]*Submitted evidence[\s\S]*Ref: tool:test-call/);
+  }
 });
 
 test("queued instructions are delivered before a completion proposal can be reviewed", async () => {

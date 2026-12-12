@@ -63,7 +63,7 @@ const verdictTool = {
 const evidenceTool = {
   name: "read_evidence",
   description:
-    "Read a cited file, tracked diff, or captured tool result. Use an exact ref from the proposal. Optional startLine and endLine select a 1-based range of at most 200 lines in the file or captured excerpt.",
+    "Read a cited file, tracked diff, or captured tool result. Use an exact ref from the proposal. External files must be cited by absolute path and are read only on demand. Optional startLine and endLine select a 1-based range of at most 200 lines; for a file ref with cited line numbers, the requested range must stay within those lines.",
   parameters: Type.Object(
     {
       ref: Type.String({ minLength: 1, maxLength: 1000 }),

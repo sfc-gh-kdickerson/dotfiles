@@ -152,6 +152,6 @@ export const goalReminder = (goal: Goal): string =>
     "Material changes to the saved definition require user approval. Do not lower the completion bar.",
     "If work is still running in a process or subagent, you may end the turn and wait for its normal notification. Ending a turn does not complete the goal.",
     "When ready, call goal action propose_completion ON ITS OWN, with one evidence entry per criterion. Report missing evidence honestly; do not fabricate references.",
-    "Evidence refs: path:line-line (or path:L1-L10), diff:path (tracked changes against HEAD), tool:toolCallId, or entry:sessionEntryId for captured tool output. Use absolute paths for artifacts outside cwd. Empty refs are allowed.",
+    "Evidence refs: path:line-line (or path:L1-L10), diff:path (workspace changes against HEAD), tool:toolCallId, or entry:sessionEntryId for captured tool output. For files outside the workspace, use an absolute path and cite the relevant lines; the judge can request that excerpt on demand. Empty refs are allowed.",
     "The optional judge is the only verifier. Without it, completion is unverified. Do not run the judge yourself.",
   ].join("\n\n");

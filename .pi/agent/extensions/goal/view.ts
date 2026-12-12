@@ -3,6 +3,7 @@ import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { Value } from "typebox/value";
 import { RAIL_CELLS, renderRail } from "../lib/rail.ts";
 import { inline, multiline } from "../lib/text.ts";
+import { renderTranscriptNotice } from "../quiet-transcript/api.ts";
 import { goalInputSchema, type Goal, type Review } from "./state.ts";
 
 export type GoalReceipt = {
@@ -69,6 +70,24 @@ export const goalReceipt = (review: Review, reviewIndex?: number, verification?:
 
 export const receiptText = (receipt: GoalReceipt): string =>
   `Goal receipt: ${receipt.status} · target: ${inline(receipt.target)} · model: ${inline(receipt.model)} · review: ${receipt.review} · ${receipt.detailLabel.toLowerCase()}: ${inline(receipt.detail)}`;
+
+export type VerdictEntry = { receipt: GoalReceipt; details: string };
+
+export const renderVerdict = ({ receipt, details }: VerdictEntry, expanded: boolean, theme: Theme) => {
+  const tone = receipt.status === "Verified" ? "success" : receipt.status === "Failed" ? "error" : "warning";
+  const target = /^criterion \d+/.exec(receipt.target)?.[0] ?? (receipt.target === "original request" ? receipt.target : "");
+  return renderTranscriptNotice(
+    "goal",
+    {
+      status: receipt.status.toLowerCase(),
+      tone,
+      fields: [`${receipt.review}/2`, target, expanded ? undefined : receipt.detail],
+      markdown: details,
+    },
+    { expanded, outputPad: 1 },
+    theme,
+  );
+};
 
 export const phaseLabel = (goal: Goal): string => {
   if (goal.phase.kind === "active") return "active";
