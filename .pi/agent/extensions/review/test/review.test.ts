@@ -524,6 +524,93 @@ test("accepts forwarded loopback authorities while enforcing origin and authoriz
   assert.equal(await forwarded("/", { Host: "localhost:65536" }), 403);
 });
 
+test("lists and refreshes only top-level HTML visualizations at the Git root", async t => {
+  const { root, dir } = await fixture(t);
+  const cwd = join(root, "subdir");
+  const directory = join(root, "visualizations");
+  await mkdir(cwd);
+  await mkdir(join(directory, "nested.html"), { recursive: true });
+  await writeFile(join(dir, "outside.html"), "not a visualization");
+  await writeFile(join(directory, "nested.html", "inside.html"), "nested");
+  await writeFile(join(directory, "zeta.html"), "zeta");
+  await writeFile(join(directory, "alpha.html"), "alpha");
+  await writeFile(join(directory, "README.md"), "markdown");
+  await writeFile(join(directory, "not-html.html\n"), "not an HTML extension");
+  await symlink(join(dir, "outside.html"), join(directory, "link.html"));
+  const server = await startReviewServer(cwd, idlePi);
+  t.after(server.close);
+  const { api, raw } = client(server.url);
+  assert.deepEqual(await api("visualizations"), { directory, files: ["alpha.html", "zeta.html"] });
+  for (const file of ["../alpha.html", "nested.html/inside.html", join(dir, "outside.html"), "nested.html", "link.html", "README.md"]) {
+    assert.ok([400, 404].includes((await raw("/api/visualizations/preview", { file })).status), file);
+  }
+  const { url } = await api("visualizations/preview", { file: "alpha.html" });
+  const preview = () => fetch(new URL(url, server.url));
+  assert.match(await (await preview()).text(), /^alpha\n<script>/);
+  await writeFile(join(directory, "alpha.html"), "updated alpha");
+  await writeFile(join(directory, "beta.html"), "beta");
+  assert.deepEqual((await api("visualizations")).files, ["alpha.html", "beta.html", "zeta.html"]);
+  assert.match(await (await preview()).text(), /^updated alpha\n<script>/);
+  await rm(join(directory, "alpha.html"));
+  await symlink(join(dir, "outside.html"), join(directory, "alpha.html"));
+  assert.notEqual((await preview()).status, 200);
+});
+
+test("uses the working directory outside Git and honors an absolute visualization override", async t => {
+  const { dir, root } = await fixture(t);
+  const directory = join(dir, "visualizations");
+  const server = await startReviewServer(dir, idlePi);
+  t.after(server.close);
+  assert.deepEqual(await client(server.url).api("visualizations"), { directory, files: [] });
+  await mkdir(directory);
+  await writeFile(join(directory, "chart.html"), "chart");
+  assert.deepEqual(await client(server.url).api("visualizations"), { directory, files: ["chart.html"] });
+  server.attach(root, idlePi, undefined, undefined, directory);
+  assert.deepEqual(await client(server.url).api("visualizations"), { directory, files: ["chart.html"] });
+});
+
+test("requires dashboard credentials and limits preview grants by file, time, and session", async t => {
+  const { root } = await fixture(t);
+  const directory = join(root, "visualizations");
+  await mkdir(directory);
+  await writeFile(join(directory, "chart.html"), "chart");
+  await writeFile(join(directory, "other.html"), "other");
+  const server = await startReviewServer(root, idlePi);
+  t.after(server.close);
+  const { base, api, raw } = client(server.url);
+  const file = { file: "chart.html" };
+  for (const [path, body] of [
+    ["/api/visualizations", undefined],
+    ["/api/visualizations/preview", file],
+  ] as const) {
+    assert.equal((await raw(path, body, { authorization: "" })).status, 401);
+    assert.equal((await raw(path, body, { "X-Pi-Session": "stale" })).status, 409);
+  }
+  assert.equal((await raw("/visualization-preview")).status, 404);
+  t.mock.timers.enable({ apis: ["Date"] });
+  const { url } = await api("visualizations/preview", file);
+  const preview = new URL(url, base);
+  preview.searchParams.set("file", "other.html");
+  assert.equal(preview.hash, "");
+  assert.equal(preview.pathname, "/visualization-preview");
+  const response = await fetch(preview);
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("content-security-policy") ?? "", /^sandbox allow-scripts; default-src 'none';/);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  assert.equal(response.headers.get("referrer-policy"), "no-referrer");
+  assert.match(await response.text(), /^chart\n<script>/);
+  assert.equal((await raw(url, undefined, { "Sec-Fetch-Site": "cross-site" })).status, 403);
+  const grant = preview.searchParams.get("grant");
+  assert.ok(grant);
+  assert.equal((await raw("/api/visualizations", undefined, { authorization: `Bearer ${grant}` })).status, 401);
+  t.mock.timers.tick(60_000);
+  assert.equal((await fetch(preview)).status, 404);
+  const fresh = await api("visualizations/preview", file);
+  assert.equal((await fetch(new URL(fresh.url, base))).status, 200);
+  server.attach(root, idlePi);
+  assert.equal((await fetch(new URL(fresh.url, base))).status, 404);
+});
+
 test("dashboard starts a listener, keep review delivery, and revoke the URL on stop", async t => {
   const { root } = await fixture(t);
   const handlers = new Map<string, (...args: any[]) => any>();
@@ -532,6 +619,8 @@ test("dashboard starts a listener, keep review delivery, and revoke the URL on s
   let status: string | undefined, widget: string[] | undefined;
   const notifications: string[] = [];
   let idle = false;
+  await mkdir(join(root, "charts"));
+  await writeFile(join(root, "charts", "saved.html"), "saved");
   const ctx = {
     cwd: root,
     hasUI: true,
@@ -552,7 +641,9 @@ test("dashboard starts a listener, keep review delivery, and revoke the URL on s
   };
   review({
     registerMessageRenderer: () => {},
-    getSettings: () => ({ review: { theme: "mocha", markdownTheme: "paper", ignored: "not sent", page: "nope" } }),
+    getSettings: () => ({
+      review: { theme: "mocha", markdownTheme: "paper", ignored: "not sent", page: "nope", visualizationsDirectory: "charts" },
+    }),
     registerCommand: (name: string, { handler }: { handler: (...args: any[]) => any }) => handlers.set(name, handler),
     on: (name: string, fn: (...args: any[]) => any) => handlers.set(name, fn),
     sendUserMessage: (text: string, options: unknown) => {
@@ -588,6 +679,7 @@ test("dashboard starts a listener, keep review delivery, and revoke the URL on s
     pollMs: 3000,
     requestTimeoutMs: 15000,
   });
+  assert.deepEqual(await api("visualizations"), { directory: join(root, "charts"), files: ["saved.html"] });
   assert.ok(notifications.some(text => text.includes("review.page")));
   assert.equal((await raw("/api/appearance", undefined, { authorization: "Bearer bad" })).status, 401);
   const [w] = await api("workspaces");

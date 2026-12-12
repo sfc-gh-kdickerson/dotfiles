@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pi Dashboard · Visualizations</title>
+  <link rel="stylesheet" href="/review.css">
+  <link rel="stylesheet" href="/themes.css">
+  <link rel="stylesheet" href="/context.css">
+  <link rel="stylesheet" href="/visualizations.css">
+  <link rel="modulepreload" href="/appearance.js">
+  <link rel="modulepreload" href="/session.js">
+  <script type="module" src="/visualizations.js"></script>
+</head>
+<body class="visualizations-page">
+<header class="top">
+  <div class="brand"><span class="mark" aria-hidden="true">π</span> Pi Dashboard</div>
+  <div class="top-actions"><button class="icon-btn" id="appearance" type="button" aria-label="Appearance" title="Appearance" aria-haspopup="dialog"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="3"/><path d="M8 1v2m0 10v2M1 8h2m10 0h2M3 3l1.5 1.5m7 7L13 13M3 13l1.5-1.5m7-7L13 3"/></svg></button></div>
+</header>
+<nav class="dashboard-nav" aria-label="Dashboard pages"><a id="context-link" href="/context">Context</a><a id="code-link" href="/">Code</a><a id="markdown-link" href="/">Markdown</a><a id="visualizations-link" href="/visualizations" aria-current="page">Visualizations</a></nav>
+<main class="visualizations-main">
+  <div class="visualizations-toolbar">
+    <div class="visualizations-heading">
+      <h1>Visualizations</h1>
+      <p id="visualizations-directory" class="context-meta" role="status">Loading visualizations…</p>
+    </div>
+    <div class="toolbar-actions">
+      <button class="btn" id="visualizations-toggle-files" type="button" aria-controls="visualizations-file-panel" aria-expanded="true">Files</button>
+      <button class="btn" id="visualizations-refresh" type="button" aria-controls="visualizations-files visualizations-preview">Refresh</button>
+    </div>
+  </div>
+  <p class="visualizations-error" id="visualizations-error" role="alert" hidden></p>
+  <div class="visualizations-layout">
+    <aside class="visualizations-panel visualizations-file-panel" id="visualizations-file-panel" aria-labelledby="visualizations-files-title">
+      <div class="label-row visualizations-file-head">
+        <button class="icon-btn" id="visualizations-hide-files" type="button" aria-label="Hide file panel" title="Hide file panel" aria-controls="visualizations-file-panel" aria-expanded="true"></button>
+        <h2 id="visualizations-files-title">Files</h2>
+      </div>
+      <ul class="visualizations-list" id="visualizations-files" aria-label="Visualization files"><li class="context-meta">Loading…</li></ul>
+    </aside>
+    <section class="visualizations-panel visualizations-preview-panel" id="visualizations-preview-panel" aria-labelledby="visualizations-preview-title">
+      <div class="visualizations-preview-head">
+        <h2 id="visualizations-preview-title">Preview</h2>
+        <p id="visualizations-selected" class="context-meta"></p>
+        <button class="btn" id="visualizations-expand-preview" type="button" aria-controls="visualizations-preview-panel" hidden>Expand preview</button>
+      </div>
+      <p id="visualizations-preview-status" class="visualizations-preview-status context-meta" role="status">Select a file to preview it.</p>
+      <p id="visualizations-preview-error" class="visualizations-error" role="alert" hidden></p>
+      <iframe id="visualizations-preview" title="Visualization preview" sandbox="allow-scripts" referrerpolicy="no-referrer" hidden></iframe>
+    </section>
+  </div>
+</main>
+<button class="edge-tab edge-files" id="visualizations-files-edge" type="button" aria-label="Show file panel" title="Show file panel" aria-controls="visualizations-file-panel" aria-expanded="false" hidden></button>
+<dialog id="appearance-dialog" aria-labelledby="appearance-title">
+  <div class="dialog-head"><h2 id="appearance-title">Appearance</h2><form method="dialog"><button class="icon-btn" aria-label="Close dialog"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg></button></form></div>
+  <div class="appearance-settings"><label for="theme">Interface theme</label><select class="ref" id="theme" autofocus></select><p>Applies to all dashboard pages.</p></div>
+</dialog>
+</body>
+</html>

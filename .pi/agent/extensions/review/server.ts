@@ -4,6 +4,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { DeliveryRejected } from "./delivery.ts";
 import { HttpError, send, sendJson } from "./http.ts";
 import { createReviewSession, type SessionBinding, type SessionDelivery } from "./session-routes.ts";
+import { visualizationPreviewPath } from "./visualizations.ts";
 
 export type { AppearanceDefaults, ContextRoutes } from "./session-routes.ts";
 
@@ -25,6 +26,9 @@ const assets = {
   "/symbols.js": ["symbols.js", "text/javascript; charset=utf-8"],
   "/context": ["context.html", "text/html; charset=utf-8"],
   "/context.js": ["context.js", "text/javascript; charset=utf-8"],
+  "/visualizations": ["visualizations.html", "text/html; charset=utf-8"],
+  "/visualizations.js": ["visualizations.js", "text/javascript; charset=utf-8"],
+  "/visualizations.css": ["visualizations.css", "text/css; charset=utf-8"],
   "/appearance.js": ["appearance.js", "text/javascript; charset=utf-8"],
   "/session.js": ["session.js", "text/javascript; charset=utf-8"],
   "/context.css": ["context.css", "text/css; charset=utf-8"],
@@ -92,20 +96,21 @@ export async function startReviewServer(...binding: SessionBinding): Promise<Rev
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Referrer-Policy", "no-referrer");
+    // Page URLs carry the working directory name as a query so tabs are distinguishable.
+    const [page, query] = req.url?.split("?", 2) ?? [];
     res.setHeader(
       "Content-Security-Policy",
-      "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+      "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'" +
+        (page === "/visualizations" ? "; frame-src 'self'" : ""),
     );
     const { host, origin } = req.headers;
     // Port forwarders can present a different loopback address to the browser.
     const authority = host?.match(loopbackAuthority);
-    // Page URLs carry the working directory name as a query so tabs are distinguishable.
-    const page = req.url?.split("?")[0];
     if (
       !authority ||
       Number(authority[1] ?? 80) > 65535 ||
       (origin !== undefined && origin !== `http://${host}`) ||
-      (req.headers["sec-fetch-site"] === "cross-site" && page !== "/" && page !== "/context")
+      (req.headers["sec-fetch-site"] === "cross-site" && page !== "/" && page !== "/context" && page !== "/visualizations")
     ) {
       throw new HttpError(403, "Open the local URL shown in Pi.");
     }
@@ -125,7 +130,7 @@ export async function startReviewServer(...binding: SessionBinding): Promise<Rev
         : assetData[index]!;
       const etag = epoch ? `"${tagOf(body)}"` : assetTags[index]!;
       // Pages link assets by content hash, so a versioned asset never changes; pages themselves revalidate.
-      const versioned = !html && new URLSearchParams(req.url?.split("?")[1]).get("v") === assetTags[index]!.slice(1, -1);
+      const versioned = !html && new URLSearchParams(query).get("v") === assetTags[index]!.slice(1, -1);
       res.setHeader("Cache-Control", versioned ? "private, max-age=31536000, immutable" : "no-cache");
       res.setHeader("ETag", etag);
       if (req.headers["if-none-match"] === etag) {
@@ -134,6 +139,12 @@ export async function startReviewServer(...binding: SessionBinding): Promise<Rev
       }
       send(res, 200, { "Content-Type": type }, body).catch(() => res.destroy());
       return;
+    }
+    // Iframe navigation cannot send an Authorization header. The authenticated API issues a
+    // short-lived grant that serves only the selected file, not the session or its APIs.
+    if (req.method === "GET" && page === visualizationPreviewPath) {
+      if (!session) throw new HttpError(503, reconnecting);
+      return session.preview(new URLSearchParams(query).get("grant") ?? "", res);
     }
     const header = Buffer.from(req.headers.authorization ?? "");
     if (header.length !== auth.length || !timingSafeEqual(header, auth))

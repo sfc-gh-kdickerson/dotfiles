@@ -13,9 +13,10 @@ const sessionFetch = createSessionFetch(capability, {
 });
 $("context-link").hash = capability;
 $("context-link").search = location.search;
-$("code-link").hash = $("markdown-link").hash = capability;
+$("code-link").hash = $("markdown-link").hash = $("visualizations-link").hash = capability;
 // The query is `?<launch folder>[&ws=<worktree>][&md=<doc>]`, so a reload or a shared link reopens the same view.
 const [dirPart = "", ...viewParts] = location.search.slice(1).split("&");
+$("visualizations-link").search = location.search;
 const dir = decodeURIComponent(dirPart);
 const linkedView = new URLSearchParams(viewParts.join("&"));
 if (dir) document.title = `${dir} · ${document.title}`;
@@ -255,6 +256,7 @@ function syncView({ push = false } = {}) {
   if (search !== location.search) history[push ? "pushState" : "replaceState"](history.state, "", `${search}${location.hash}`);
   document.title = markdown && state.path ? `${state.path} · ${launchTitle}` : launchTitle;
   $("context-link").search = search;
+  $("visualizations-link").search = search;
   const named = view.filter(part => part.startsWith("ws="));
   $("code-link").search = `?${[dirPart, ...named, "view=code", `src=${state.source}`].join("&")}`;
   $("markdown-link").search = `?${[dirPart, ...named, `md=${encodeURIComponent(path ?? "").replaceAll("%2F", "/")}`].join("&")}`;

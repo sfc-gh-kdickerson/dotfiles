@@ -20,7 +20,7 @@
     <button class="icon-btn" id="appearance" type="button" aria-label="Appearance" title="Appearance" aria-haspopup="dialog"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="3"/><path d="M8 1v2m0 10v2M1 8h2m10 0h2M3 3l1.5 1.5m7 7L13 13M3 13l1.5-1.5m7-7L13 3"/></svg></button>
   </div>
 </header>
-<nav class="dashboard-nav" aria-label="Dashboard pages"><a href="/context" aria-current="page">Context</a><a id="code-link" href="/">Code</a><a id="markdown-link" href="/">Markdown</a></nav>
+<nav class="dashboard-nav" aria-label="Dashboard pages"><a href="/context" aria-current="page">Context</a><a id="code-link" href="/">Code</a><a id="markdown-link" href="/">Markdown</a><a id="visualizations-link" href="/visualizations">Visualizations</a></nav>
 <main class="context-main">
   <section class="context-intro"><p class="context-workspace" id="workspace"></p><h1>Context</h1><p>What’s in context now, and what each request actually processed.</p></section>
   <div class="context-actions context-refresh"><p id="updated" class="context-meta">Waiting for the first update…</p><button class="btn" id="refresh" type="button">Refresh</button></div>
@@ -45,7 +45,7 @@
 </main>
 <dialog id="appearance-dialog" aria-labelledby="appearance-title">
   <div class="dialog-head"><h2 id="appearance-title">Appearance</h2><form method="dialog"><button class="icon-btn" aria-label="Close dialog"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg></button></form></div>
-  <div class="appearance-settings"><label for="theme">Interface theme</label><select class="ref" id="theme" autofocus></select><p>Applies to Context and Review on this dashboard.</p></div>
+  <div class="appearance-settings"><label for="theme">Interface theme</label><select class="ref" id="theme" autofocus></select><p>Applies to all dashboard pages.</p></div>
 </dialog>
 </body>
 </html>

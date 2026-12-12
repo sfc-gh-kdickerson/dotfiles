@@ -70,6 +70,7 @@ export default async function (pi: ExtensionAPI) {
     return opened;
   }
   function binding(ctx: ExtensionContext): Parameters<typeof startReviewServer> {
+    const config = readReview(pi, ctx);
     return [
       ctx.cwd,
       {
@@ -78,8 +79,9 @@ export default async function (pi: ExtensionAPI) {
         sendPrompt: prompt => pi.sendUserMessage(prompt, { deliverAs: "followUp" }),
         onChange: () => paint(ctx),
       },
-      browserDefaults(readReview(pi, ctx)),
+      browserDefaults(config),
       context.routes(ctx, () => pi.getSettings()),
+      config.visualizationsDirectory,
     ];
   }
 

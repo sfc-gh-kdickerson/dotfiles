@@ -1,5 +1,5 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { flag, group, ms, oneOf, readSettings, section, type Config } from "../lib/settings.ts";
+import { flag, group, ms, oneOf, readSettings, section, text, type Config } from "../lib/settings.ts";
 
 const pages = ["context", "code", "markdown"] as const;
 const uiThemes = ["system", "graphite", "mocha", "paper"] as const;
@@ -12,6 +12,10 @@ export const settings = section(
   "review",
   group({
     page: oneOf(pages, "markdown", "Page the status link opens: `context`, `code`, or `markdown`"),
+    visualizationsDirectory: text(
+      "",
+      "Visualization folder (absolute or relative to Pi’s working directory); empty uses the default `visualizations/` folder",
+    ),
     theme: oneOf(uiThemes, "mocha", "Interface theme: `mocha`, `graphite`, `paper`, or `system`"),
     markdownTheme: oneOf(markdownThemes, "cursor", "Markdown preview theme: `cursor`, `inherit`, `graphite`, `mocha`, or `paper`"),
     diffMode: oneOf(diffModes, "unified", "Diff layout when the browser has no choice saved: `unified` or `split`"),

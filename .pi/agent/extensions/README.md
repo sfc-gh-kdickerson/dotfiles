@@ -30,7 +30,7 @@ Local extensions for Pi. Stow links `.pi/agent` to `~/.pi/agent`, so these load 
 | [work-dock](#work-dock)                     | Dock & subagents  | Shared roster of live subagents and processes below the composer         |
 | [subagents](#subagents)                     | Dock & subagents  | Delegate to subagents; `/subagents` browser; activity widget             |
 | [goal](#goal)                               | Review & files    | Opt-in goals, idle reminders, and optional judge verification              |
-| [review](#review)                           | Review & files    | Local web dashboard: context usage, code and Markdown review             |
+| [review](#review)                           | Review & files    | Local web dashboard: context, review, HTML previews                      |
 | [session-files](#session-files)             | Review & files    | `/changed` opens the current worktree in Neovim Diffview                 |
 | [session-prs](#session-prs)                 | Review & files    | `pr` tool, PR status widget, `/prs`                                      |
 | [environment-context](#environment-context) | Context injection | Injects the local date and timezone, and whether it runs in a Rex pane   |
@@ -508,23 +508,24 @@ Evidence references are `path:1-20` (also `path:L1-L20`), `diff:path` for tracke
 
 ### review
 
-`review/index.ts` + modules (server, web UI, tests). Starts a loopback web dashboard for the current session: context-window usage and composition, and code (unstaged, commit ref, GitHub PR) and Markdown review with draft comments sent back to Pi. In code diffs, hovering an identifier previews its definition and `⌘`/`Ctrl`+click jumps to it (search-based, at the reviewed revision). Footer status `dashboard · <state> · Open ↗` links to Markdown (`review.page` = `context`, `code` or `markdown` picks the page). Full usage in [review/README.md](review/README.md).
+`review/index.ts` + modules (server, web UI, tests). Starts a loopback web dashboard for the current session: context usage, code and Markdown review with draft comments sent back to Pi, and previews of self-contained HTML visualizations. In code diffs, hovering an identifier previews its definition and `⌘`/`Ctrl`+click jumps to it (search-based, at the reviewed revision). Footer status `dashboard · <state> · Open ↗` links to Markdown (`review.page` = `context`, `code` or `markdown` picks the page). Full usage in [review/README.md](review/README.md).
 
 - Commands: `/dashboard` starts (or shows) the server; `url` prints the full URL (keep it private; it grants access); `stop` closes it.
 - Settings: `settings.json` → `review`. Diff and text choices made in the browser win over these defaults:
 
 <!-- settings:review -->
 
-| Key                | Default      | Set here | What it does                                                                               |
-| ------------------ | ------------ | -------- | ------------------------------------------------------------------------------------------ |
-| `page`             | `"markdown"` | –        | Page the status link opens: `context`, `code`, or `markdown`                               |
-| `theme`            | `"mocha"`    | –        | Interface theme: `mocha`, `graphite`, `paper`, or `system`                                 |
-| `markdownTheme`    | `"cursor"`   | –        | Markdown preview theme: `cursor`, `inherit`, `graphite`, `mocha`, or `paper`               |
-| `diffMode`         | `"unified"`  | –        | Diff layout when the browser has no choice saved: `unified` or `split`                     |
-| `wrapLines`        | `true`       | –        | Wrap long lines in diffs and Markdown when the browser has no choice saved                 |
-| `textSize`         | `"normal"`   | –        | Diff and Markdown text size when the browser has no choice saved                           |
-| `pollMs`           | `3000`       | –        | How often a visible review checks the worktree, and how often the page polls Pi while idle |
-| `requestTimeoutMs` | `15000`      | –        | Deadline for one dashboard request before it surfaces as an error                          |
+| Key                       | Default      | Set here | What it does                                                                                                           |
+| ------------------------- | ------------ | -------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `page`                    | `"markdown"` | –        | Page the status link opens: `context`, `code`, or `markdown`                                                           |
+| `visualizationsDirectory` | `""`         | –        | Visualization folder (absolute or relative to Pi’s working directory); empty uses the default `visualizations/` folder |
+| `theme`                   | `"mocha"`    | –        | Interface theme: `mocha`, `graphite`, `paper`, or `system`                                                             |
+| `markdownTheme`           | `"cursor"`   | –        | Markdown preview theme: `cursor`, `inherit`, `graphite`, `mocha`, or `paper`                                           |
+| `diffMode`                | `"unified"`  | –        | Diff layout when the browser has no choice saved: `unified` or `split`                                                 |
+| `wrapLines`               | `true`       | –        | Wrap long lines in diffs and Markdown when the browser has no choice saved                                             |
+| `textSize`                | `"normal"`   | –        | Diff and Markdown text size when the browser has no choice saved                                                       |
+| `pollMs`                  | `3000`       | –        | How often a visible review checks the worktree, and how often the page polls Pi while idle                             |
+| `requestTimeoutMs`        | `15000`      | –        | Deadline for one dashboard request before it surfaces as an error                                                      |
 
 <!-- /settings -->
 

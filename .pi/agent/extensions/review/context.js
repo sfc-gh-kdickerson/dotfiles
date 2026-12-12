@@ -15,7 +15,8 @@ const sessionFetch = createSessionFetch(capability, {
   const md = rest.find(part => part.startsWith("md="));
   $("code-link").search = `?${[folder, ...pick(["md", "view"]), "view=code"].join("&")}`;
   $("markdown-link").search = `?${[folder, ...pick(["md", "view"]), md ?? "md="].join("&")}`;
-  $("code-link").hash = $("markdown-link").hash = capability;
+  $("visualizations-link").search = location.search;
+  $("code-link").hash = $("markdown-link").hash = $("visualizations-link").hash = capability;
 }
 // The query starts with the launch folder's name; the review page appends its view after `&`.
 const dir = decodeURIComponent(location.search.slice(1).split("&")[0]);
