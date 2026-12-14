@@ -1,5 +1,6 @@
 import { clampThinkingLevel, type AssistantMessage, type UserMessage } from "@earendil-works/pi-ai";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { lookupModel } from "../lib/model-lookup.ts";
 import { textOf } from "../lib/text.ts";
 import type { BtwSettings } from "./config.ts";
 
@@ -72,12 +73,11 @@ const user = (content: string): UserMessage => ({ role: "user", content, timesta
 
 function resolveModel(ctx: ExtensionContext, reference?: string) {
   if (!reference) return ctx.model;
-  const models = ctx.modelRegistry.getAll();
-  const qualified = models.find(model => `${model.provider}/${model.id}` === reference);
-  if (qualified) return qualified;
-  const matches = models.filter(model => model.id === reference);
-  if (matches.length === 1) return matches[0];
-  throw new Error(matches.length ? `BTW model ${reference} is ambiguous; use provider/model.` : `BTW model ${reference} was not found.`);
+  const result = lookupModel(ctx.modelRegistry.getAll(), reference);
+  if (result.kind === "found") return result.model;
+  throw new Error(
+    result.kind === "ambiguous" ? `BTW model ${reference} is ambiguous; use provider/model.` : `BTW model ${reference} was not found.`,
+  );
 }
 
 export async function ask(thread: Thread, ctx: ExtensionContext, config: BtwSettings, question: string, update: () => void): Promise<void> {

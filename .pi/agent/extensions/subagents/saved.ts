@@ -1,7 +1,7 @@
 // Child transcripts saved beside the parent session, listed and replayed after their runs are gone.
 import { SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { tildePath } from "../lib/layout.ts";
-import type { InspectorSnapshot } from "../work-dock/inspector.ts";
+import type { InspectorSnapshot } from "../lib/inspector.ts";
 import { transcriptDir } from "./session.ts";
 import type { TranscriptSource, TranscriptView } from "./transcript-view.ts";
 

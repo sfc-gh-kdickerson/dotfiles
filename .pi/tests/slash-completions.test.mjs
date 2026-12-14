@@ -3,8 +3,8 @@ import { test } from "node:test";
 import { CombinedAutocompleteProvider } from "@earendil-works/pi-tui";
 import { composerSettings } from "../agent/extensions/composer/config.ts";
 import { registerStash } from "../agent/extensions/composer/stash.ts";
+import dashboard from "../agent/extensions/dashboard/index.ts";
 import { defaults } from "../agent/extensions/lib/settings.ts";
-import review from "../agent/extensions/review/index.ts";
 import stock from "../agent/extensions/stock.ts";
 
 const commands = [];
@@ -16,7 +16,7 @@ const pi = {
   registerCommand: (name, options) => commands.push({ name, ...options }),
 };
 const stash = api => registerStash(api, () => defaults(composerSettings).stash);
-for (const extension of [stash, review, stock]) extension(pi);
+for (const extension of [stash, dashboard, stock]) await extension(pi);
 const provider = new CombinedAutocompleteProvider(commands, process.cwd());
 const suggest = line => provider.getSuggestions([line], 0, line.length, { signal: new AbortController().signal });
 const values = async line => (await suggest(line))?.items.map(item => item.value) ?? [];

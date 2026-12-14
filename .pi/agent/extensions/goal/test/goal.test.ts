@@ -10,11 +10,13 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { fakeCtx, fakePi } from "../../../../tests/fake-pi.ts";
-import { COLLECT, type DockProvider } from "../../work-dock/api.ts";
+import { COLLECT, type DockProvider } from "../../lib/dock-provider.ts";
+import { publishSubagentRuns } from "../../lib/subagent-runs.ts";
 import { collectToolPresentations } from "../../quiet-transcript/api.ts";
 import { createCallRenderer } from "../../quiet-transcript/call-renderer.ts";
 import { createCallStore } from "../../quiet-transcript/call-store.ts";
 import { readConfig, toolLevel } from "../../quiet-transcript/config.ts";
+import subagentDock from "../../subagent-dock/index.ts";
 import subagents from "../../subagents/index.ts";
 import { installGoalMode } from "../index.ts";
 import type { JudgeResult, requestJudge } from "../judge.ts";
@@ -496,6 +498,7 @@ test("Work Dock exposes the judge as a normal subagent and stop yields an unveri
       return pass;
     },
   });
+  subagentDock(h.pi);
   await start(h);
   const pending = h.call(proposed);
   await started;
@@ -593,15 +596,12 @@ for (const open of [false, true])
           h.pi.events.on("processes:request:list", request =>
             (request as { reply(value: unknown): void }).reply(process ? [{ id: "p", name: "Tests", status: "running" }] : []),
           );
-          h.pi.events.on(COLLECT, request =>
-            (request as { add(provider: DockProvider): void }).add({
-              id: "subagents",
-              singular: "run",
-              plural: "runs",
-              snapshot: () => (subagent ? [{ id: "r", label: "Worker", status: "running" }] : []),
-              subscribe: () => () => {},
-            }),
-          );
+          publishSubagentRuns(h.pi.events, {
+            snapshot: () => (subagent ? [{ id: "r", label: "Worker", state: "running" }] : []),
+            subscribe: () => () => {},
+            inspect() {},
+            stop: () => false,
+          });
           const results = await h.pi.emit(
             "agent_before_settle",
             { outcome: "completed", continue: false, entries: [], context: { canContinue: false, pendingMessages: [] } },

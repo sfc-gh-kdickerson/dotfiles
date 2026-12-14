@@ -1,6 +1,0 @@
-{
-  "name": "pi-shell-guard",
-  "private": true,
-  "type": "module",
-  "dependencies": { "sh-syntax": "0.8.7" }
-}

@@ -318,6 +318,10 @@ export const createSubagentRuntime = <Context>(options: {
       if (!isLive(run) || !registry.stop(id, parentId)) throw new Error("Subagent is not active");
       return { text: `Stopped ${run.label}`, id, data: { id, label: run.label } };
     },
+    stopFromSession(id: string): boolean {
+      const run = registry.get(id);
+      return run !== undefined && isLive(run) && registry.stop(id, run.parentId);
+    },
     reply(questionId: string, answer: string): ToolResponse {
       if (!registry.reply(questionId, required(answer, "answer"))) throw new Error("No pending question with that ID");
       return { text: "Supervisor reply delivered" };

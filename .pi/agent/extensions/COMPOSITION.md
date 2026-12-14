@@ -4,11 +4,11 @@ Extensions own their state and choose which UI surface to publish to. None of th
 
 ## Work Dock: publish live rows
 
-Use [`publishDockProvider`](work-dock/api.ts) during setup. The dock owns input, selection, rendering, and collapse. For example, an extension with an existing observable job store can expose it like this:
+Use [`publishDockProvider`](lib/dock-provider.ts) during setup. Providers publish over Pi's event bus and do not need the Work Dock extension loaded. The dock owns input, selection, rendering, and collapse. For example, an extension with an existing observable job store can expose it like this:
 
 ```ts
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
-import { publishDockProvider } from './work-dock/api.ts';
+import { publishDockProvider } from './lib/dock-provider.ts';
 
 type Job = { id: string; name: string; phase: string; detail?: string };
 type JobStore = {
@@ -35,7 +35,7 @@ An optional `kill(rowId, ctx)` runs the provider's stop action. Return
 `false` if the row does not support it, return normally on success, and
 throw on failure. The dock shows a toast for unsupported actions and failures.
 Call the function returned by `publishDockProvider` to withdraw the provider.
-RPC clients get the collapsed counts only.
+RPC clients get the collapsed counts only. Consumers that need to know if subagents are running should use [`requestSubagentRuns`](lib/subagent-runs.ts), not dock rows. The live source is session-scoped; `subagent-dock` adapts it into rows and Goal queries it directly.
 
 ## Quiet Transcript: publish presentation hints
 

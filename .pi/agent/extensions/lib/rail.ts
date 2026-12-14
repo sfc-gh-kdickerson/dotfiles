@@ -16,6 +16,15 @@ export const DETAIL_CELLS = 4;
 /** One rail entry: a styled body row of at most `width - RAIL_CELLS` cells and plain detail rows under it. */
 export type RailEntry = { readonly body: string; readonly details?: readonly string[] };
 
+/** Reserve a row for the heading and, when entries are hidden, a row for overflow. */
+export function railBudget(count: number, maxEntries: number, height: number) {
+  const room = Math.max(0, height - 1);
+  let visible = Math.floor(Math.min(count, maxEntries, room));
+  if (visible < count && visible === height - 1) visible = Math.max(0, visible - 1);
+  const hidden = count - visible;
+  return { visible, hidden, detailRows: Math.max(0, room - visible - Number(hidden > 0)) };
+}
+
 /** Heading, entries, and a `+N more` row for `hidden` entries when it fits within `maxRows`. */
 export function renderRail(
   theme: Theme,

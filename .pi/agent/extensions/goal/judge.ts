@@ -13,6 +13,7 @@ import type {
 import { parseFrontmatter, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
+import { lookupModel } from "../lib/model-lookup.ts";
 import type { EvidenceQuery, EvidenceReader } from "./packet.ts";
 
 const targetSchema = Type.Union([Type.Integer({ minimum: 1 }), Type.Literal("original_request")], {
@@ -166,12 +167,10 @@ const findJudgeModel = (modelReference: string, ctx: ExtensionContext): { select
   const reference = modelReference.trim();
   if (!reference) return { reason: "No goal judge model is configured." };
   const registry = ctx.modelRegistry;
-  const models = registry.getAll();
-  const qualified = models.find(candidate => modelName(candidate) === reference);
-  const matches = qualified ? [qualified] : models.filter(candidate => candidate.id === reference);
-  if (matches.length > 1) return { reason: `Goal judge model ${reference} is ambiguous; use provider/model.` };
-  const selected = matches[0];
-  if (!selected) return { reason: `Goal judge model ${reference} was not found.` };
+  const result = lookupModel(registry.getAll(), reference);
+  if (result.kind === "ambiguous") return { reason: `Goal judge model ${reference} is ambiguous; use provider/model.` };
+  if (result.kind === "missing") return { reason: `Goal judge model ${reference} was not found.` };
+  const selected = result.model;
   const model = modelName(selected);
   if (selected.api === "pi-virtual") return { model, reason: "The goal judge requires a model that does not route requests." };
   if (!registry.getAvailable().some(candidate => modelName(candidate) === model)) {

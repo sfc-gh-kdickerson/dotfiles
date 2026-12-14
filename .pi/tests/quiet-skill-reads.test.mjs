@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { AssistantMessageComponent, getMarkdownTheme, initTheme } from "@earendil-works/pi-coding-agent";
 import { KeybindingsManager, setKeybindings, stripTerminalSequences, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
-import quietTranscript from "../agent/extensions/quiet-transcript.ts";
+import quietTranscript from "../agent/extensions/quiet-transcript/index.ts";
 import { publishToolPresentation, requestQuietTranscript } from "../agent/extensions/quiet-transcript/api.ts";
 
 const theme = { fg: (_role, text) => text, bold: text => text, italic: text => text };

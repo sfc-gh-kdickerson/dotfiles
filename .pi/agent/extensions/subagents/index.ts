@@ -2,10 +2,10 @@ import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { getAgentDir, type ExtensionAPI, type ExtensionContext, type ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import { effectiveSettings } from "../lib/settings.ts";
+import { publishSubagentRuns } from "../lib/subagent-runs.ts";
 import { readUserPolicy } from "../manual-skill-tool-policy/config.ts";
 import { registerPolicy } from "../manual-skill-tool-policy/policy.ts";
 import { publishToolPresentation, requestQuietTranscript } from "../quiet-transcript/api.ts";
-import { publishDockProvider } from "../work-dock/api.ts";
 import { mountActivity } from "./activity-widget.ts";
 import { loadBackends } from "./backends.ts";
 import { browseSubagents, inspectSubagent } from "./browser.ts";
@@ -150,34 +150,21 @@ export default function subagents(pi: ExtensionAPI) {
     const stopTracking = publishSubagentTracking(pi.events, instance);
     const source = { ...instance.registry, definitions, quiet };
     const activity = mountActivity(ctx, instance.registry, settings.activityWidget);
-    const dock = publishDockProvider(pi.events, {
-      id: "subagents",
-      singular: "subagent",
-      plural: "subagents",
+    const unpublishRuns = publishSubagentRuns(pi.events, {
       snapshot: () =>
         instance.registry
           .snapshot()
           .filter(isLive)
-          .map(run => ({
-            // Lifecycle state and kind only, like process rows; the activity widget shows the live detail.
-            id: run.id,
-            parentId: run.parentId,
-            label: run.label,
-            status: run.state,
-            secondary: "subagent",
-            tone: run.state === "waiting" ? "warning" : undefined,
-          })),
+          .map(({ id, parentId, label, state }) => ({ id, parentId, label, state })),
       subscribe: instance.registry.subscribe,
       inspect: (id, inspector) => inspectSubagent(inspector, source, id),
-      kill(id) {
-        instance.stop(id);
-      },
+      stop: instance.stopFromSession,
     });
     current = {
       runtime: instance,
       async dispose() {
         stopTracking();
-        dock();
+        unpublishRuns();
         activity();
         await instance.shutdown();
       },

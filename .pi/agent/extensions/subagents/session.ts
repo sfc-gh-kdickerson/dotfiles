@@ -19,6 +19,7 @@ import {
   type ExtensionFactory,
   type McpExtensionOptions,
 } from "@earendil-works/pi-coding-agent";
+import { lookupModel } from "../lib/model-lookup.ts";
 import { matches, readUserPolicy } from "../manual-skill-tool-policy/config.ts";
 import { createBackendSession } from "./backend-session.ts";
 import type { Backends } from "./backends.ts";
@@ -65,12 +66,9 @@ const childSessionManager = (cwd: string, transcripts: Transcripts, parentFile: 
 
 const resolveModel = (reference: string | undefined, context: ChildContext) => {
   if (!reference) return context.model;
-  const catalog = context.modelRegistry.getAll();
-  const qualified = catalog.find(model => `${model.provider}/${model.id}` === reference);
-  if (qualified) return qualified;
-  const matches = catalog.filter(model => model.id === reference);
-  if (matches.length === 1) return matches[0];
-  throw new Error(matches.length ? `Ambiguous model ${reference}; use provider/model` : `Unknown model ${reference}`);
+  const result = lookupModel(context.modelRegistry.getAll(), reference);
+  if (result.kind === "found") return result.model;
+  throw new Error(result.kind === "ambiguous" ? `Ambiguous model ${reference}; use provider/model` : `Unknown model ${reference}`);
 };
 
 const modelActivity = (session: AgentSession): Activity => ({

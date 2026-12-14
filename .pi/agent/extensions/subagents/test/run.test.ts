@@ -115,6 +115,28 @@ test("a foreground call rejects supervisor requests instead of deadlocking", asy
   await runtime.shutdown();
 });
 
+test("session controls can stop an individual nested run without changing tool ownership", async t => {
+  const { runtime } = setup(async request => {
+    if (!request.signal.aborted)
+      await new Promise<void>(resolve => request.signal.addEventListener("abort", () => resolve(), { once: true }));
+    return "stopped";
+  });
+  t.after(() => runtime.shutdown());
+  const parent = await runtime.launch(input, { context: null });
+  assert.ok(parent.id);
+  await setImmediate();
+  const childWork = runtime.launch(input, { context: null, parentId: parent.id });
+  await setImmediate();
+  const child = runtime.registry.snapshot().find(run => run.parentId === parent.id);
+  assert.ok(child);
+  assert.throws(() => runtime.stop(child.id), /No child subagent/);
+  assert.equal(runtime.stopFromSession(child.id), true);
+  await childWork;
+  assert.equal(runtime.stopFromSession(child.id), false);
+  assert.equal(runtime.registry.get(child.id)?.state, "stopped");
+  assert.equal(runtime.registry.get(parent.id)?.state, "running");
+});
+
 test("stop unblocks a question without publishing a late completion", async () => {
   const { runtime, notices, disposals } = setup(async request => request.ask("Which test?"));
   const launch = await runtime.launch(input, { context: null });

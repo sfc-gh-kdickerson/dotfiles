@@ -13,7 +13,7 @@ import {
   SettingsManager,
   type ExtensionFactory,
 } from "@earendil-works/pi-coding-agent";
-import { COLLECT, type CollectProviders } from "../../work-dock/api.ts";
+import { publishSubagentRuns } from "../../lib/subagent-runs.ts";
 import goalMode from "../index.ts";
 import { STATE, restoreGoal, type Goal, type Snapshot } from "../state.ts";
 
@@ -237,15 +237,12 @@ for (const kind of ["process", "subagent"] as const)
             (request as { reply(value: unknown): void }).reply([{ id: "p", name: "Tests", status: live ? "running" : "exited" }]),
           );
         else
-          pi.events.on(COLLECT, request =>
-            (request as CollectProviders).add({
-              id: "subagents",
-              singular: "run",
-              plural: "runs",
-              snapshot: () => (live ? [{ id: "r", label: "Research", status: "running" }] : []),
-              subscribe: () => () => {},
-            }),
-          );
+          publishSubagentRuns(pi.events, {
+            snapshot: () => (live ? [{ id: "r", label: "Research", state: "running" }] : []),
+            subscribe: () => () => {},
+            inspect() {},
+            stop: () => false,
+          });
       },
     ]);
     h.faux.setResponses([fauxAssistantMessage("Waiting")]);

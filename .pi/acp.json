@@ -1,5 +1,4 @@
 {
-  "delegate": false,
   "autoUpdate": false,
   "repetitionGuard": { "warn": 30, "abort": 50 }
 }

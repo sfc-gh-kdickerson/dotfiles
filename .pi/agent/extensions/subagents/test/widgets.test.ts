@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
-import type { DockProvider, DockRow } from "../../work-dock/api.ts";
+import type { DockProvider, DockRow } from "../../lib/dock-provider.ts";
 import { createDockStore } from "../../work-dock/index.ts";
 import { renderActivity } from "../activity-widget.ts";
 import type { ActivitySettings } from "../config.ts";
@@ -52,6 +52,7 @@ test("activity gives newest output and agent status priority within pane height"
   ]);
   const medium = renderActivity([working], stacked, 45, 2, 0, theme, now);
   assert.equal(medium[1], "╰ ⠋ Fix flaky test · 3m 12s · running tests");
+  assert.deepEqual(renderActivity([working, waiting], stacked, 88, 2, 0, theme, now), ["Subagents", "╰ +2 more"]);
   const short = renderActivity([working, waiting], stacked, 38, 4, 1, theme, now);
   assert.equal(short[1], "│ ⠙ Fix flaky test · running tests");
   assert.equal(short[2], "│ ╰ newest");

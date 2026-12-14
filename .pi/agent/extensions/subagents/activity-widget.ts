@@ -2,7 +2,7 @@ import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { dockActivity } from "../composer-layout/roles.ts";
 import { compactCount, elapsed } from "../lib/format.ts";
-import { RAIL_CELLS, renderRail, type RailEntry } from "../lib/rail.ts";
+import { railBudget, RAIL_CELLS, renderRail, type RailEntry } from "../lib/rail.ts";
 import type { ActivitySettings } from "./config.ts";
 import { DELEGATE } from "./definitions.ts";
 import { isLive, type LiveRun, type Run } from "./registry.ts";
@@ -22,11 +22,10 @@ export const renderActivity = <Session>(
   now: number,
 ): string[] => {
   if (!runs.length || width <= 0 || height <= 0) return [];
-  const visible = runs.slice(0, Math.min(settings.maxRuns, Math.max(0, height - 1)));
-  const overflow = visible.length < runs.length;
-  if (overflow && visible.length === height - 1) visible.pop();
+  const budget = railBudget(runs.length, settings.maxRuns, height);
+  const visible = runs.slice(0, budget.visible);
   const output: string[][] = visible.map(() => []);
-  let available = Math.max(0, height - 1 - visible.length - Number(overflow));
+  let available = budget.detailRows;
   if (settings.outputLayout === "stacked") {
     for (let offset = 1; offset <= settings.stackedPreviewLines && available > 0; offset++) {
       for (const [index, run] of visible.entries()) {
@@ -90,7 +89,7 @@ export const renderActivity = <Session>(
     if (inline && room >= Math.min(8, visibleWidth(inline))) body += divider + theme.fg("muted", fit(inline, room));
     return { body, details: output[index] ?? [] };
   });
-  return renderRail(theme, "Subagents", entries, runs.length - visible.length, width, height);
+  return renderRail(theme, "Subagents", entries, budget.hidden, width, height);
 };
 
 export const mountActivity = <Session>(

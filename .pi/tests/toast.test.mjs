@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { InteractiveMode } from "@earendil-works/pi-coding-agent";
 import { rgbColor, visibleWidth } from "@earendil-works/pi-tui";
-import toast, { parseRequest } from "../agent/extensions/toast.ts";
+import toast, { parseRequest } from "../agent/extensions/toast/index.ts";
 
 function setup(settings = {}) {
   const handlers = new Map();

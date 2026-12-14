@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events";
 import { test } from "node:test";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
-import { publishDockProvider, type DockProvider } from "../api.ts";
+import { publishDockProvider, type DockProvider } from "../../lib/dock-provider.ts";
 import workDock from "../index.ts";
 
 const setup = (kill?: DockProvider["kill"]) => {
@@ -71,7 +71,7 @@ const setup = (kill?: DockProvider["kill"]) => {
       { id: "second", label: "二番", status: "running" },
     ],
   });
-  workDock({ events, on: hooks.on.bind(hooks), registerMessageRenderer() {} } as unknown as ExtensionAPI);
+  workDock({ events, on: hooks.on.bind(hooks) } as unknown as ExtensionAPI);
   hooks.emit("session_start", {}, ctx);
   return {
     press(data: string) {

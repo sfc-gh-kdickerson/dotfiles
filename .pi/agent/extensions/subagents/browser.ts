@@ -1,6 +1,6 @@
 import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { isKeyRelease, matchesKey, truncateToWidth, type TUI, type TuiMouseEvent } from "@earendil-works/pi-tui";
-import { createInspector, inspectorOverlay, openInspector, type InspectorBlock, type InspectorSnapshot } from "../work-dock/inspector.ts";
+import { bindInspector, inspectorOverlay, openInspector, type InspectorBlock, type InspectorSnapshot } from "../lib/inspector.ts";
 import type { QuietTranscript } from "../quiet-transcript/api.ts";
 import { createTranscriptView, type TranscriptView } from "./transcript-view.ts";
 import type { Definition } from "./definitions.ts";
@@ -91,6 +91,7 @@ export const readRun = (
 const runReader = (source: RunSource, id: string, theme: Theme) => {
   let view: { session: ChildSession; transcript: TranscriptView } | undefined;
   return {
+    now: source.now,
     read: (tui: TUI) =>
       readRun(source, id, session => {
         if (view?.session !== session) {
@@ -130,15 +131,15 @@ const savedReader = (run: SavedRun, piAgentDir: string, quiet: RunSource["quiet"
 
 export const inspectSubagent = (ctx: ExtensionContext, source: RunSource, id: string) => {
   if (ctx.mode !== "tui") return;
-  const reader = runReader(source, id, ctx.ui.theme);
+  const { read, now, dispose } = runReader(source, id, ctx.ui.theme);
   return openInspector(ctx, {
-    now: source.now,
-    read: reader.read,
+    read,
+    now,
     subscribe(refresh) {
       const off = source.subscribe(refresh);
       return () => {
         off();
-        reader.dispose();
+        dispose();
       };
     },
   });
@@ -166,22 +167,22 @@ export const browseSubagents = async (
     return;
   }
   let off: (() => void) | undefined;
+  let mounted: { inspector: ReturnType<typeof bindInspector>["inspector"]; dispose(): void } | undefined;
   try {
     await ctx.ui.custom<void>((tui, theme, _keys, done) => {
       let tab: "runs" | "definitions" = "runs";
-      let inspector: ReturnType<typeof createInspector> | undefined;
       let selected = 0;
-      off = source.subscribe(() => (inspector ? inspector.refresh() : tui.requestRender()));
+      off = source.subscribe(() => (mounted ? mounted.inspector.refresh() : tui.requestRender()));
       const definitions = [...source.definitions.values()];
       return {
         invalidate() {
-          inspector?.invalidate();
+          mounted?.inspector.invalidate();
         },
         handleMouse(event: TuiMouseEvent) {
-          return inspector?.handleMouse(event);
+          return mounted?.inspector.handleMouse(event);
         },
         handleInput(data: string) {
-          if (inspector) return inspector.handleInput(data);
+          if (mounted) return mounted.inspector.handleInput(data);
           if (isKeyRelease(data)) return;
           if (matchesKey(data, "escape")) return done(undefined);
           if (matchesKey(data, "left") || matchesKey(data, "right") || matchesKey(data, "tab")) {
@@ -198,23 +199,25 @@ export const browseSubagents = async (
               : saved
                 ? savedReader(saved, source.piAgentDir, source.quiet, theme)
                 : undefined;
-            if (reader)
-              inspector = createInspector({
-                read: () => reader.read(tui),
-                theme,
-                height: () => tui.terminal.rows,
-                render: () => tui.requestRender(),
-                back() {
-                  reader.dispose();
-                  inspector = undefined;
-                  tui.requestRender();
-                },
+            if (reader) {
+              const { inspector, stop } = bindInspector(tui, theme, reader, () => {
+                mounted?.dispose();
+                mounted = undefined;
+                tui.requestRender();
               });
+              mounted = {
+                inspector,
+                dispose() {
+                  stop();
+                  reader.dispose();
+                },
+              };
+            }
           }
           tui.requestRender();
         },
         render(width: number) {
-          if (inspector) return inspector.render(width);
+          if (mounted) return mounted.inspector.render(width);
           const runs = source.snapshot();
           const height = Math.max(3, Math.min(24, Math.floor(tui.terminal.rows * 0.86)));
           const dim = (text: string) => theme.fg("dim", text);
@@ -251,5 +254,6 @@ export const browseSubagents = async (
     }, inspectorOverlay);
   } finally {
     off?.();
+    mounted?.dispose();
   }
 };

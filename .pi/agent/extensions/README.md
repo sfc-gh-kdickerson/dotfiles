@@ -4,7 +4,7 @@ Local extensions for Pi. Stow links `.pi/agent` to `~/.pi/agent`, so these load 
 
 - **Install dependencies** for all extensions with `npm run setup` in `~/dotfiles/.pi`. Extension packages are npm workspaces with a shared `.pi/package-lock.json`.
 - **Reload** with `/reload` after editing, installing dependencies, or changing settings.
-- **Disable** an extension by deleting (or moving out) its file or directory. Entries in `settings.json` named below can switch some features off without deleting anything. `settings.json` `packages` also lists `composer/index.ts` and `quiet-transcript.ts` by path; Pi loads each path once. Remove those entries too if you delete the files.
+- **Disable** an extension by deleting (or moving out) its file or directory. Entries in `settings.json` named below can switch some features off without deleting anything. `settings.json` `packages` also lists `composer/index.ts` and `quiet-transcript/index.ts` by path; Pi loads each path once. Remove those entries too if you delete the files.
 - Cross-extension APIs (Work Dock providers, Quiet Transcript hints, Composer decorators, layout roles, native transcript decorations): [COMPOSITION.md](COMPOSITION.md).
 - UI conventions for new extensions: [AGENTS.md](AGENTS.md).
 - Settings live in `.pi/agent/settings.json`. "Set here" values below are what that file contains now; "default" is what the code uses when the key is absent.
@@ -24,29 +24,30 @@ Local extensions for Pi. Stow links `.pi/agent` to `~/.pi/agent`, so these load 
 | [btw](#btw)                                 | Composer          | `/btw` side questions in a streaming popup                                 |
 | [links](#links)                             | Composer          | Underlined URLs; chips for Docs, Slack, Jenkins, and GitHub PR links     |
 | [footer](#footer)                           | Footer & status   | Footer: model, context %, statuses, cwd, branch, MCP health              |
-| [dashboard](#dashboard)                     | Footer & status   | Boxed startup header                                                     |
+| [startup](#startup)                         | Footer & status   | Boxed startup header                                                     |
 | [turn-summary](#turn-summary)               | Footer & status   | Per-turn token, cache, and time summary above the composer               |
 | [stock](#stock)                             | Footer & status   | `/stock` intraday chart widget                                           |
-| [work-dock](#work-dock)                     | Dock & subagents  | Shared roster of live subagents and processes below the composer         |
+| [work-dock](#work-dock)                     | Dock & subagents  | Shared roster of live background work below the composer                |
+| [process-dock](#process-dock)               | Dock & subagents  | Bridges `pi-processes` to the roster, activity widget, and transcript    |
+| [subagent-dock](#subagent-dock)             | Dock & subagents  | Adds live subagent rows and controls to the Work Dock roster            |
 | [subagents](#subagents)                     | Dock & subagents  | Delegate to subagents; `/subagents` browser; activity widget             |
 | [goal](#goal)                               | Review & files    | Opt-in goals, idle reminders, and optional judge verification              |
-| [review](#review)                           | Review & files    | Local web dashboard: context, review, HTML previews                      |
+| [dashboard](#dashboard)                     | Review & files    | Local web dashboard: context, review, HTML previews                       |
 | [session-files](#session-files)             | Review & files    | `/changed` opens the current worktree in Neovim Diffview                 |
 | [session-prs](#session-prs)                 | Review & files    | `pr` tool, PR status widget, `/prs`                                      |
 | [environment-context](#environment-context) | Context injection | Injects the local date and timezone, and whether it runs in a Rex pane   |
 | [skills-list](#skills-list)                 | Misc              | `/skills` browser                                                        |
-| [shell-guard](#shell-guard)                 | Misc              | Approval prompt for destructive shell commands                           |
 | [no-update-nag](#no-update-nag)             | Misc              | Silences startup update checks                                           |
 
-Helper-only directories (no default export, imported by the extensions that own them): `composer-layout/`, `native-transcript/`, `toast/`, and the non-`index.ts` files inside each extension directory. `processes.json` is data, covered under [work-dock](#work-dock).
+Helper modules such as `native-transcript/insertion.ts` and the non-`index.ts` files inside extension directories are imported by extensions, not loaded on their own. `processes.json` is data, covered under [process-dock](#process-dock).
 
-Two names to keep apart: `dashboard.ts` is the startup header; the `/dashboard` command comes from [review](#review).
+[`startup.ts`](#startup) draws the terminal header. The [`dashboard/` extension](#dashboard) provides the `/dashboard` command and browser UI.
 
 ## Transcript
 
 ### quiet-transcript
 
-`quiet-transcript.ts` + `quiet-transcript/` (helper modules). Replaces Pi's per-call tool boxes with compact rows. With `minimal` thinking and tool levels, completed calls enter the transcript in order. Consecutive calls share one segment row. Reply text and persistent blocks separate segments. Thoughts never do: a run of calls stays one row, led by the latest thought’s headline:
+`quiet-transcript/index.ts`. Replaces Pi's per-call tool boxes with compact rows. With `minimal` thinking and tool levels, completed calls enter the transcript in order. Consecutive calls share one segment row. Reply text and persistent blocks separate segments. Thoughts never do: a run of calls stays one row, led by the latest thought’s headline:
 
 ```
 ▸ 󰧑 Checking the eviction path · 󰈙 read 2 · 󰌞 codemode → bash, read 2
@@ -141,7 +142,7 @@ With an inline level, open Collapsed blocks show the script and nested calls. Su
 
 ### code-blocks
 
-`code-blocks.ts`. Fenced code blocks lose their ``` rows and get the language as a dim italic label; Markdown table header rows take the heading color. Mermaid source that Pi leaves as code (too wide to draw in the pane, or `markdown.mermaid` off) gets syntax colors for diagram types, keywords, arrows, labels, and comments. Patches Pi's Markdown renderer.
+`code-blocks/index.ts`. Fenced code blocks lose their ``` rows and get the language as a dim italic label; Markdown table header rows take the heading color. Mermaid source that Pi leaves as code (too wide to draw in the pane, or `markdown.mermaid` off) gets syntax colors for diagram types, keywords, arrows, labels, and comments. Patches Pi's Markdown renderer.
 
 - Settings: `settings.json` → `codeBlocks`:
 
@@ -192,7 +193,7 @@ With an inline level, open Collapsed blocks show the script and nested calls. Su
 
 ### toast
 
-`toast.ts` + `toast/api.ts` (helper: `toastChannel`, `showToast`). Bottom-right bordered overlay notices that fade after `holdMs`, up to `maxVisible` stacked, never entering the transcript. Also redirects Pi's `Reloaded …`, `Tool output: …`, and `Thinking blocks: …` status notices to toasts.
+`toast/index.ts` + `toast/api.ts` (helper: `toastChannel`, `showToast`). Bottom-right bordered overlay notices that fade after `holdMs`, up to `maxVisible` stacked, never entering the transcript. Also redirects Pi's `Reloaded …`, `Tool output: …`, and `Thinking blocks: …` status notices to toasts.
 
 - Commands: `/toast [message]` previews one.
 - API: `pi.events.emit("toast:show", "text")` or `showToast(pi.events, { message, title?, key?, tone?, durationMs? })`. `tone` is `info`, `success`, `warning`, or `error`; a toast with the same `key` replaces the one on screen. Use real notifications for errors and anything needing action.
@@ -234,9 +235,9 @@ Several of these attach through the shared decorator host in `composer/api.ts`; 
 
 ### composer-layout
 
-`composer-layout.ts` + `composer-layout/` (`roles.ts`, `dock-spacing.ts`, `header-fill.ts`). Lays out widgets above the composer in shared slots (`dockGoal`, `dockActivity`, `dockTurnSummary`, `dockWorking`, `dockQueue`) and moves Pi's live working line into that dock. Goal comes before TODOs and other reference widgets, followed by background activity, then the turn summary, working line, and queued input. A `HEADER_FILL` row (the dashboard header ends with one) expands to the screen's spare rows, so a short conversation keeps the composer at the bottom. TUI only. Patches sibling render functions; a zero-row widget under the editor is how it finds them. Used by subagents, work-dock processes, turn-summary, and the composer queue.
+`composer-layout/` (`index.ts`, `roles.ts`, `dock-spacing.ts`, `header-fill.ts`). Lays out widgets above the composer in shared slots (`dockGoal`, `dockActivity`, `dockTurnSummary`, `dockWorking`, `dockQueue`) and moves Pi's live working line into that dock. Goal comes before TODOs and other reference widgets, followed by background activity, then the turn summary, working line, and queued input. A `HEADER_FILL` row (the dashboard header ends with one) expands to the screen's spare rows, so a short conversation keeps the composer at the bottom. TUI only. Patches sibling render functions; a zero-row widget under the editor is how it finds them. Used by subagents, work-dock processes, turn-summary, and the composer queue.
 
-- Disable: delete `composer-layout.ts` (widgets then stack in Pi's default order). Delete `composer-layout/` only if you also remove everything that imports `roles.ts`.
+- Disable: remove only `composer-layout/index.ts` (widgets then stack in Pi's default order). Other extensions still import `roles.ts` and `header-fill.ts`.
 
 ### links
 
@@ -342,13 +343,13 @@ Context % turns yellow, then red, at the `contextPercent` thresholds. When a rou
 
 <!-- /settings -->
 
-### dashboard
+### startup
 
-`dashboard.ts`. Boxed header in place of Pi's startup banner: version, model and thinking level, directory, git branch with ahead/behind/changed/untracked marks, and loaded context files, skills, and prompts. While the transcript is shorter than the terminal, blank rows push the composer and footer to the bottom. Scrolls away with the first messages; display only. TUI only.
+`startup.ts`. Boxed header in place of Pi's startup banner: version, model and thinking level, directory, git branch with ahead/behind/changed/untracked marks, and loaded context files, skills, and prompts. While the transcript is shorter than the terminal, blank rows push the composer and footer to the bottom. Scrolls away with the first messages; display only. TUI only.
 
-- Settings: `settings.json` → `dashboard`. `enabled: false` restores Pi's header:
+- Settings: `settings.json` → `startup`. `enabled: false` restores Pi's header:
 
-<!-- settings:dashboard -->
+<!-- settings:startup -->
 
 | Key         | Default | Set here | What it does                                                                  |
 | ----------- | ------- | -------- | ----------------------------------------------------------------------------- |
@@ -391,17 +392,15 @@ Context % turns yellow, then red, at the `contextPercent` thresholds. When a rou
 
 ## Dock & subagents
 
-Work Dock has two states: a collapsed one-line count below the composer, and an expanded roster. Providers are published by `subagents` and work-dock's processes adapter; API in [COMPOSITION.md](COMPOSITION.md#work-dock-publish-live-rows).
+Work Dock has two states: a collapsed one-line count below the composer, and an expanded roster. `process-dock` and `subagent-dock` publish providers through Pi events; see [the provider contract](COMPOSITION.md#work-dock-publish-live-rows).
 
 ### work-dock
 
-`work-dock/index.ts` (+ `config.ts`, `api.ts`, `inspector.ts`, processes adapter in `processes.ts`, `process-events.ts`, `process-inspector.ts`, `process-activity.ts`, `process-notice.ts`). Collects rows from published providers and shows counts like `2 subagents · 1 process` below the composer. RPC clients get the collapsed counts only.
+`work-dock/index.ts`. Collects rows from published providers and shows counts like `2 subagents · 1 process` below the composer. RPC clients get the collapsed counts only.
 
 - With the composer empty, **↓** or **←** opens the roster. Use **↑**/**↓** to select, **Enter** to inspect, and **x** to stop the selected item. You’ll see a toast if the item doesn’t support stopping. Pressing **↑** on the first row closes the roster and returns focus to the composer. **Esc**, `Ctrl+C`, and `Ctrl+D` also close the roster.
 - Inspector keys: `Tab` (or `←`/`→`) switches Output / Details, `↑`/`↓`, `PageUp`/`PageDown`, `Ctrl+U`/`Ctrl+D`, `Home`/`End` scroll (scrolling up pauses following; `End` resumes), the tools-expand key (`app.tools.expand`, `Ctrl+O` by default) toggles the provider's view when offered, `Esc` goes back.
-- **Processes**: publishes live background processes from the `@aliou/pi-processes` package (in `settings.json` `packages`) to the dock, and draws a one-line-per-process activity widget (last output line) in the composer dock, on the same rail as the subagents widget (`lib/rail.ts`). Talks to pi-processes over `processes:*` events, decoded in `process-events.ts`, and inspects output through the Work Dock inspector. Renders `ad-process:notification` messages as quiet notice headings (also with the adapter off, so old sessions replay). Needs `npm:@aliou/pi-processes` installed.
-- `subagents` imports `work-dock/api.ts`; deleting the directory removes its dock rows too.
-- Settings: `settings.json` → `workDock` (none set here). `processes.enabled` takes effect on `/reload`:
+- Settings: `settings.json` → `workDock` (none set here). The `processes` keys configure `process-dock`; `processes.enabled` takes effect on `/reload`:
 
 <!-- settings:workDock -->
 
@@ -414,7 +413,15 @@ Work Dock has two states: a collapsed one-line count below the composer, and an 
 
 <!-- /settings -->
 
-- `processes.json` (next to the extensions) is pi-processes' settings file, edited by that package's `/ps:settings`: here `widget.showStatusWidget: false` and `widget.dockDefaultState: "closed"`. Its location and format are that package's; not verified here.
+### process-dock
+
+`process-dock/index.ts`. Listens to `npm:@aliou/pi-processes` and publishes live rows with inspect and stop actions. The process activity widget shows the latest output line on the composer rail, even when Work Dock isn't loaded. Current and legacy process notifications use the same quiet renderer, even when `workDock.processes.enabled` is false.
+
+- `processes.json` (next to the extensions) is pi-processes' settings file, edited by that package's `/ps:settings`: here `widget.showStatusWidget: false` and `widget.dockDefaultState: "closed"`.
+
+### subagent-dock
+
+`subagent-dock/index.ts`. Subscribes to live runs from `subagents` and adds inspectable, stoppable rows to Work Dock. Disable this bridge to hide just those rows; `/subagents`, the separate activity widget, and Goal's idle checks still use the subagent runtime.
 
 ### manual-skill-tool-policy
 
@@ -474,7 +481,7 @@ The checked-in rule grants `/skill:review` one `subagent` call with `definition:
 - `subagent`, `subagent_message`, `subagent_status`, `subagent_stop` and `pr` declare an `outputSchema`, so codemode scripts get objects: `{ id, label, result? }` (`result` for foreground runs), `{ runs: { id, label, state }[] }` or `{ id, label, state, text }` for status, and `{ prs: { url, label, summary, state?, ci?, review?, title? }[] }` for `pr`. The model still reads the text.
 - A run that shows `Thinking…` for minutes with no new output is waiting on the model. `subagent_status` with `includeOutput` shows its latest output and `includeActions` its latest tool calls; steer it with `subagent_message` or stop it with `subagent_stop`.
 - `thinking` has no effect on models whose `models.json` entry sets `compat.supportsReasoningEffort: false`.
-- Needs `work-dock/api.ts` and `quiet-transcript/api.ts`. Disable by deleting `subagents/`.
+- Needs `quiet-transcript/api.ts`. Work Dock is optional. Disable subagents by deleting `subagents/`.
 - Migrating from `agents`: close Pi and back up your Pi config and sessions. From the dotfiles root, run `node .pi/scripts/migrate-subagents.mjs --dry-run` to preview, then run it without `--dry-run` to move definitions and transcripts and update settings and saved entries. Add `--project <repo>` for each repo with `.pi/agents/` or project-level settings. If both old and new paths exist, the script reports the conflict without overwriting either.
 
 ## Review & files
@@ -506,14 +513,14 @@ Evidence references are `path:1-20` (also `path:L1-L20`), `diff:path` for tracke
 
 <!-- /settings -->
 
-### review
+### dashboard
 
-`review/index.ts` + modules (server, web UI, tests). Starts a loopback web dashboard for the current session: context usage, code and Markdown review with draft comments sent back to Pi, and previews of self-contained HTML visualizations. In code diffs, hovering an identifier previews its definition and `⌘`/`Ctrl`+click jumps to it (search-based, at the reviewed revision). Footer status `dashboard · <state> · Open ↗` links to Markdown (`review.page` = `context`, `code` or `markdown` picks the page). Full usage in [review/README.md](review/README.md).
+`dashboard/index.ts` + modules (server, web UI, tests). Starts a loopback web dashboard for the current session: context usage, code and Markdown review with draft comments sent back to Pi, and previews of self-contained HTML visualizations. In code diffs, hovering an identifier previews its definition and `⌘`/`Ctrl`+click jumps to it (search-based, at the reviewed revision). Footer status `dashboard · <state> · Open ↗` links to Markdown (`dashboard.page` = `context`, `code` or `markdown` picks the page). Full usage in [dashboard/README.md](dashboard/README.md).
 
 - Commands: `/dashboard` starts (or shows) the server; `url` prints the full URL (keep it private; it grants access); `stop` closes it.
-- Settings: `settings.json` → `review`. Diff and text choices made in the browser win over these defaults:
+- Settings: `settings.json` → `dashboard`. Diff and text choices made in the browser win over these defaults:
 
-<!-- settings:review -->
+<!-- settings:dashboard -->
 
 | Key                       | Default      | Set here | What it does                                                                                                           |
 | ------------------------- | ------------ | -------- | ---------------------------------------------------------------------------------------------------------------------- |
@@ -530,7 +537,7 @@ Evidence references are `path:1-20` (also `path:L1-L20`), `diff:path` for tracke
 <!-- /settings -->
 
 - Setup: Pi 1.6.1+, Node 22.19+, Git; `npm run setup` in `.pi`; `gh` authenticated for PR review.
-- Disable: delete `review/`. The `pi-dashboard` footer status goes with it.
+- Disable: delete `dashboard/`. The `pi-dashboard` footer status goes with it.
 
 ### session-files
 
@@ -546,7 +553,7 @@ Evidence references are `path:1-20` (also `path:L1-L20`), `diff:path` for tracke
 
 <!-- /settings -->
 
-- Disable: set `changedFiles.enabled` to `false` or delete `session-files/`.
+- Disable: set `changedFiles.enabled` to `false` or delete `session-files.ts`.
 
 ### session-prs
 
@@ -607,23 +614,6 @@ Evidence references are `path:1-20` (also `path:L1-L20`), `diff:path` for tracke
 
 <!-- /settings -->
 
-### shell-guard
-
-`shell-guard/index.ts` + `policy.ts`. Parses `bash` tool calls, `process` start calls, and user `!`/`!!` shell commands, and asks `Cancel` / `Run once` before: recursive `rm` of broad or sensitive targets (the cwd or an ancestor, `$HOME`, top-level directories, `.git`, `~/Desktop`, `Documents`, `Downloads`, `Library`, `.ssh`, `.pi`, `.config`, and similar, or unresolved variables), `diskutil` erase/partition, `mkfs` or `dd of=` to a disk device, and destructive syntax it can't parse. Looks inside `sudo`/`env`/`command` and `sh -c` strings. With no UI it blocks and says approval is required.
-
-- Setup: `npm run setup` in `.pi` (`sh-syntax`). Delete `shell-guard/` to disable.
-- Settings: `settings.json` → `shellGuard`:
-
-<!-- settings:shellGuard -->
-
-| Key                       | Default | Set here | What it does                                                              |
-| ------------------------- | ------- | -------- | ------------------------------------------------------------------------- |
-| `additionalProtectedDirs` | `[]`    | –        | Additional directories that recursive removal requires approval to target |
-
-<!-- /settings -->
-
-Paths expand `~` to the home directory; relative paths resolve from the home directory. These add protected targets without changing built-in protection.
-
 ### no-update-nag
 
 `no-update-nag.ts`. By default, sets `PI_SKIP_VERSION_CHECK=1` and stubs the package-update check, so no "new version" or "package updates available" notice appears at startup. `pi update` still works. Delete the file to restore the notices.
@@ -643,10 +633,10 @@ Set either flag to `true` to leave that startup check enabled.
 
 ## Installed packages
 
-### billion-context-pi (ACP)
+### billion-context (ACP)
 
-Package in `settings.json` `packages`; provides the `compress` / `decompress` tools and context nudges. It cancels Pi's own compaction (`session_before_compact`), so a failed request has no automatic recovery.
+`settings.json` pins `npm:billion-context@0.1.219` for context compression and the `compress` / `decompress` tools. Don't load it alongside `billion-context-pi`; the two integrations can compress the same request twice.
 
-`settings.json` pins `npm:billion-context-pi@0.1.83-pr.692.512` because release 0.1.83 drops the `timestamp` of `custom_message` entries (process notifications, subagent-complete messages) when it rebuilds the context. Pi's `estimateContextTokens` skips the last real usage count when a message has no timestamp, and estimates the rest by characters. The estimate then grows past the real size, `clampMaxTokensToContext` leaves the model a 16-token output budget, and the reply stops with `stopReason: "length"`. Pi then removes that reply, and the footer re-counts the whole raw session (several hundred percent). The session stays unusable because ACP cancels compaction.
+Keep an eye out for inflated context estimates, a footer showing several hundred percent, or replies that stop with `stopReason: "length"` after a tiny output budget. The standalone `billion-context-pi` 0.1.83 dropped timestamps from custom messages, which previously caused those symptoms ([issue #691](https://github.com/ranxianglei/billion-context-pi/issues/691)). An isolated test with `billion-context` 0.1.219 preserved the custom message's role, timestamp, and metadata. It did not reproduce the historical 16-token failure on Pi 1.6.1, whose estimator has changed, and did not test a long compressed session.
 
-The fix is in [ranxianglei/billion-context-pi#692](https://github.com/ranxianglei/billion-context-pi/pull/692) (issue #691), which is not merged yet. The pinned build is that PR's preview. Switch back to `npm:billion-context-pi` once a release includes it.
+Existing `billion-context-pi` sidecars and the new package's SQLite store are separate; migration of old compression state has not been verified. Keep the session transcripts and sidecars, and test a copy before resuming a large compressed session. The review extension reads legacy sidecars, so its ACP details may be stale and won't show the new store's folds. The quiet-transcript nudge renderer still handles old entries but does not capture new proxy nudges.

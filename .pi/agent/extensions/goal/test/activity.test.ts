@@ -3,7 +3,7 @@ import test from "node:test";
 import type { JsonValue } from "@earendil-works/pi-ai";
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import { fakePi } from "../../../../tests/fake-pi.ts";
-import { COLLECT, type CollectProviders } from "../../work-dock/api.ts";
+import { publishSubagentRuns, type LiveSubagentRun } from "../../lib/subagent-runs.ts";
 import { hasRunningWork, openTodos } from "../activity.ts";
 
 const task = { id: 1, subject: "Verify the fix", status: "pending" };
@@ -52,28 +52,24 @@ for (const status of ["running", "terminating", "terminate_timeout", "exited", "
     assert.equal(hasRunningWork(pi), ["running", "terminating", "terminate_timeout"].includes(status));
   });
 
-test("only current live subagent rows block reminders, not unrelated providers", () => {
+test("live subagent runs block reminders without a dock bridge", () => {
   const pi = fakePi();
   assert.equal(hasRunningWork(pi), false);
-  const off = pi.events.on(COLLECT, request =>
-    (request as CollectProviders).add({
-      id: "subagents",
-      singular: "subagent",
-      plural: "subagents",
-      snapshot: () => [{ id: "r", label: "Worker", status: "waiting" }],
-      subscribe: () => () => {},
-    }),
-  );
-  assert.equal(hasRunningWork(pi), true);
+  let runs: readonly LiveSubagentRun[] = [];
+  const off = publishSubagentRuns(pi.events, {
+    snapshot: () => runs,
+    subscribe: () => () => {},
+    inspect() {},
+    stop: () => false,
+  });
+  assert.equal(hasRunningWork(pi), false);
+  for (const state of ["starting", "running", "waiting"] as const) {
+    runs = [{ id: "r", label: "Worker", state }];
+    assert.equal(hasRunningWork(pi), true);
+  }
+  runs = [];
+  assert.equal(hasRunningWork(pi), false);
+  runs = [{ id: "r", label: "Worker", state: "running" }];
   off();
-  pi.events.on(COLLECT, request =>
-    (request as CollectProviders).add({
-      id: "other",
-      singular: "item",
-      plural: "items",
-      snapshot: () => [{ id: "other", label: "Other", status: "running" }],
-      subscribe: () => () => {},
-    }),
-  );
   assert.equal(hasRunningWork(pi), false);
 });

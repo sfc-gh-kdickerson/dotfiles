@@ -1,6 +1,6 @@
 import type { ExtensionAPI, SessionEntry } from "@earendil-works/pi-coding-agent";
-import { COLLECT, type CollectProviders } from "../work-dock/api.ts";
-import { isLive, requestList } from "../work-dock/process-events.ts";
+import { isLive, requestList } from "../lib/process-events.ts";
+import { requestSubagentRuns } from "../lib/subagent-runs.ts";
 
 type Todo = { id: number; subject: string; status: "pending" | "in_progress" | "completed" | "deleted" };
 const statuses = new Set(["pending", "in_progress", "completed", "deleted"]);
@@ -36,10 +36,5 @@ export const hasRunningWork = (pi: ExtensionAPI): boolean => {
   requestList(pi.events, processes => {
     if (processes.some(isLive)) running = true;
   });
-  pi.events.emit(COLLECT, {
-    add(provider) {
-      if (provider.id === "subagents" && provider.snapshot().length) running = true;
-    },
-  } satisfies CollectProviders);
-  return running;
+  return running || Boolean(requestSubagentRuns(pi.events)?.snapshot().length);
 };

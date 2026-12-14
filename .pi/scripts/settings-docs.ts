@@ -7,10 +7,10 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { subagentSettings } from "../agent/extensions/subagents/config.ts";
 import { btwSettings } from "../agent/extensions/btw/config.ts";
-import { settings as codeBlocks } from "../agent/extensions/code-blocks.ts";
+import { settings as codeBlocks } from "../agent/extensions/code-blocks/index.ts";
 import { codemodeSettings } from "../agent/extensions/codemode-view/index.ts";
 import { composerSettings } from "../agent/extensions/composer/config.ts";
-import { settings as dashboard } from "../agent/extensions/dashboard.ts";
+import { settings as dashboard } from "../agent/extensions/dashboard/config.ts";
 import { settings as environmentContext } from "../agent/extensions/environment-context/index.ts";
 import { settings as footer } from "../agent/extensions/footer/index.ts";
 import { goalSettings } from "../agent/extensions/goal/config.ts";
@@ -20,16 +20,15 @@ import { linksSettings } from "../agent/extensions/links/config.ts";
 import { manualSkillToolPolicy } from "../agent/extensions/manual-skill-tool-policy/config.ts";
 import { settings as startupUpdates } from "../agent/extensions/no-update-nag.ts";
 import { settings as quietTranscript } from "../agent/extensions/quiet-transcript/config.ts";
-import { settings as review } from "../agent/extensions/review/config.ts";
-import { changedFilesSettings } from "../agent/extensions/session-files/config.ts";
+import { settings as startup } from "../agent/extensions/startup.ts";
+import { changedFilesSettings } from "../agent/extensions/session-files.ts";
 import { sessionPrsSettings } from "../agent/extensions/session-prs/config.ts";
-import { settings as shellGuard } from "../agent/extensions/shell-guard/index.ts";
 import { settings as skillsList } from "../agent/extensions/skills-list.ts";
 import { settings as stock } from "../agent/extensions/stock.ts";
-import { toastSettings } from "../agent/extensions/toast.ts";
+import { toastSettings } from "../agent/extensions/toast/index.ts";
 import { settings as trimOutput } from "../agent/extensions/trim-output.ts";
 import { settings as turnSummary } from "../agent/extensions/turn-summary/index.ts";
-import { workDockSettings } from "../agent/extensions/work-dock/config.ts";
+import { workDockSettings } from "../agent/extensions/lib/work-dock-settings.ts";
 
 export const sections: readonly Section[] = [
   subagentSettings,
@@ -46,10 +45,9 @@ export const sections: readonly Section[] = [
   linksSettings,
   manualSkillToolPolicy,
   quietTranscript,
-  review,
   sessionPrsSettings,
-  shellGuard,
   skillsList,
+  startup,
   startupUpdates,
   stock,
   toastSettings,

@@ -1,0 +1,9 @@
+{
+  "providers": {
+  },
+  "pi": {
+    "subagents": {
+      "enabled": false
+    }
+  }
+}

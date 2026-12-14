@@ -1,12 +1,10 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { isKeyRelease, isKeyRepeat, matchesKey, truncateToWidth, visibleWidth, type TUI } from "@earendil-works/pi-tui";
-import { inline } from "../lib/text.ts";
-import { CHANGED, COLLECT, type CollectProviders, type DockProvider, type DockRow } from "./api.ts";
 import { getComposer, getFocus, type Composer } from "../composer/focus.ts";
+import { CHANGED, COLLECT, type CollectProviders, type DockProvider, type DockRow } from "../lib/dock-provider.ts";
 import { moveSelection, windowStart } from "../lib/list.ts";
-import { readWorkDock } from "./config.ts";
-import { renderProcessNotification, type ProcessNotification } from "./process-notice.ts";
-import { registerProcesses } from "./processes.ts";
+import { inline } from "../lib/text.ts";
+import { readWorkDock } from "../lib/work-dock-settings.ts";
 
 const SEP = " · ";
 const clean = inline;
@@ -247,10 +245,6 @@ const mount = (pi: ExtensionAPI, ctx: ExtensionContext, maxRows: number) => {
 };
 
 export default function workDock(pi: ExtensionAPI) {
-  const config = readWorkDock(pi);
-  // Process notices already in a session keep their quiet heading even with the processes adapter off.
-  pi.registerMessageRenderer<ProcessNotification>("ad-process:notification", renderProcessNotification);
-  if (config.processes.enabled) registerProcesses(pi, config.processes);
   let dispose: (() => void) | undefined;
   pi.on("session_start", (_event, ctx) => {
     if (ctx.hasUI) dispose = mount(pi, ctx, readWorkDock(pi, ctx).maxRows);

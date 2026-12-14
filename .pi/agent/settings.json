@@ -1,5 +1,5 @@
 {
-  "lastChangelogVersion": "1.7.0",
+  "lastChangelogVersion": "1.10.0",
   "markdown": {
     "mermaid": "streaming"
   },
@@ -16,19 +16,19 @@
     "npm:@juicesharp/rpiv-todo",
     "npm:pi-vim",
     "./extensions/composer/index.ts",
-    "./extensions/quiet-transcript.ts",
+    "./extensions/quiet-transcript/index.ts",
     "npm:@aliou/pi-processes",
     "npm:@juicesharp/rpiv-ask-user-question",
     "npm:pi-web-search",
-    "npm:billion-context-pi@0.1.83-pr.692.512",
+    "npm:billion-context@0.1.219",
     "npm:@narumitw/pi-tool",
     "npm:@narumitw/pi-usage"
   ],
   "extensionChangelogVersions": {
-    "{\"source\":\"npm:@aliou/pi-processes\",\"scope\":\"user\"}": "0.13.9",
+    "{\"source\":\"npm:@aliou/pi-processes\",\"scope\":\"user\"}": "0.14.0",
     "{\"source\":\"npm:@narumitw/pi-stamp\",\"scope\":\"user\"}": "0.54.3",
-    "{\"source\":\"npm:@narumitw/pi-tool\",\"scope\":\"user\"}": "0.4.4",
-    "{\"source\":\"npm:@narumitw/pi-usage\",\"scope\":\"user\"}": "0.70.0"
+    "{\"source\":\"npm:@narumitw/pi-tool\",\"scope\":\"user\"}": "0.4.10",
+    "{\"source\":\"npm:@narumitw/pi-usage\",\"scope\":\"user\"}": "0.71.2"
   },
   "editorPaddingX": 1,
   "outputPad": 1,
@@ -65,8 +65,18 @@
   "manualSkillToolPolicy": {
     "rules": [
       {
-        "match": { "tool": "subagent", "args": { "definition": "scope-reviewer" } },
-        "allowFrom": { "skills": ["review"], "maxCalls": 1 }
+        "match": {
+          "tool": "subagent",
+          "args": {
+            "definition": "scope-reviewer"
+          }
+        },
+        "allowFrom": {
+          "skills": [
+            "review"
+          ],
+          "maxCalls": 1
+        }
       }
     ]
   },
