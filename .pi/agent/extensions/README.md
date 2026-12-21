@@ -17,10 +17,10 @@ Local extensions for Pi. Stow links `.pi/agent` to `~/.pi/agent`, so these load 
 | [codemode-view](#codemode-view)             | Transcript        | Formatted, highlighted codemode scripts under quiet-transcript rows      |
 | [code-blocks](#code-blocks)                 | Transcript        | Fenced code block style and table header color                           |
 | [image-chips](#image-chips)                 | Transcript        | Pasted image paths become `[Image N]` chips and attachments              |
-| [trim-output](#trim-output)                 | Transcript        | Drops invisible trailing spaces from rendered lines                      |
+| [hyper-pi](#hyper-pi)                       | Performance       | Historical render caching, output trimming, and shared usage snapshots   |
 | [toast](#toast)                             | Transcript        | Transient bottom-right notices; `/toast`                                 |
 | [composer](#composer)                       | Composer          | Panel, prompt recall, stash, message queue, `jj` escape, `/clear`        |
-| [composer-layout](#composer-layout)         | Composer          | Lays out widgets above the composer; docks the working line              |
+| [composer-layout](#composer-layout)         | Composer          | Composes owned widgets above the editor in role order                    |
 | [btw](#btw)                                 | Composer          | `/btw` side questions in a streaming popup                                 |
 | [links](#links)                             | Composer          | Underlined URLs; chips for Docs, Slack, Jenkins, and GitHub PR links     |
 | [footer](#footer)                           | Footer & status   | Footer: model, context %, statuses, cwd, branch, MCP health              |
@@ -31,6 +31,7 @@ Local extensions for Pi. Stow links `.pi/agent` to `~/.pi/agent`, so these load 
 | [process-dock](#process-dock)               | Dock & subagents  | Bridges `pi-processes` to the roster, activity widget, and transcript    |
 | [subagent-dock](#subagent-dock)             | Dock & subagents  | Adds live subagent rows and controls to the Work Dock roster            |
 | [subagents](#subagents)                     | Dock & subagents  | Delegate to subagents; `/subagents` browser; activity widget             |
+| [todo](#todo)                               | Review & files    | Task tracking, `/todos`, and a composed task widget                        |
 | [goal](#goal)                               | Review & files    | Opt-in goals, idle reminders, and optional judge verification              |
 | [dashboard](#dashboard)                     | Review & files    | Local web dashboard: context, review, HTML previews                       |
 | [session-files](#session-files)             | Review & files    | `/changed` opens the current worktree in Neovim Diffview                 |
@@ -177,17 +178,24 @@ With an inline level, open Collapsed blocks show the script and nested calls. Su
 
 - Disable: delete `image-chips/`.
 
-### trim-output
+### hyper-pi
 
-`trim-output.ts`. Removes trailing plain spaces (that show nothing) from every rendered line, to cut terminal output on full redraws. Leaves lines with backgrounds, inverse, underline, strike, or images alone. Patches `tui.render`.
+`hyper-pi/index.ts` owns output trimming, shared context-usage snapshots, and the quiet working indicator’s decorative cadence. Native historical rendering is the default. The opt-in `prefixCache` retains every transcript child and all scrollback, reusing audited historical frames outside the last 100 children; its validation can cost more than the native cached render it replaces. Unknown components, active tools, images, and custom renderers without explicit dependency contracts remain live. It preserves the parent renderer and mouse layout, and invalidates on native mutations, display dependencies, width, and theme changes. Quiet renderer mounts trigger a fresh audit; other prototype changes fail open until the next session mount. See [measurements and limitations](hyper-pi/PERFORMANCE.md).
 
-- Settings: `settings.json` → `trimOutput`:
+Output trimming preserves visible backgrounds, inverse, underline, strike, hyperlinks, and image protocols. The footer and context bar share one 500ms usage snapshot; session/model changes and usage events invalidate it. Quiet working-indicator animation uses the configured interval, while input, streaming messages, and tool results update immediately. No installed Pi or Bili files are changed.
 
-<!-- settings:trimOutput -->
+- Settings: `settings.json` → `hyperPi`. An existing `trimOutput.enabled` preference is honored when `hyperPi.trimOutput` is unset.
+- Disable: set `hyperPi.enabled` to `false` and `/reload`; feature extensions continue using native usage reads and the 80ms animation interval.
 
-| Key       | Default | Set here | What it does                                     |
-| --------- | ------- | -------- | ------------------------------------------------ |
-| `enabled` | `true`  | –        | Remove trailing plain spaces from rendered lines |
+<!-- settings:hyperPi -->
+
+| Key                   | Default | Set here | What it does                                                                          |
+| --------------------- | ------- | -------- | ------------------------------------------------------------------------------------- |
+| `enabled`             | `true`  | –        | Enable hyper-pi performance infrastructure                                            |
+| `prefixCache`         | `false` | –        | Opt-in historical render cache; validation can cost more than native cached rendering |
+| `trimOutput`          | `true`  | –        | Remove trailing plain spaces from rendered lines                                      |
+| `contextUsage`        | `true`  | –        | Share one context-usage snapshot across footer sections for 500ms                     |
+| `animationIntervalMs` | `80`    | –        | Quiet working-indicator animation interval; input and message updates stay immediate  |
 
 <!-- /settings -->
 
@@ -235,9 +243,11 @@ Several of these attach through the shared decorator host in `composer/api.ts`; 
 
 ### composer-layout
 
-`composer-layout/` (`index.ts`, `roles.ts`, `dock-spacing.ts`, `header-fill.ts`). Lays out widgets above the composer in shared slots (`dockGoal`, `dockActivity`, `dockTurnSummary`, `dockWorking`, `dockQueue`) and moves Pi's live working line into that dock. Goal comes before TODOs and other reference widgets, followed by background activity, then the turn summary, working line, and queued input. A `HEADER_FILL` row (the dashboard header ends with one) expands to the screen's spare rows, so a short conversation keeps the composer at the bottom. TUI only. Patches sibling render functions; a zero-row widget under the editor is how it finds them. Used by subagents, work-dock processes, turn-summary, and the composer queue.
+`composer-layout/` owns one above-editor Pi widget. Extensions publish children through `setComposerWidget` in `api.ts`; `host.ts` renders them in role order: goal, ordinary reference widgets, background activity, turn summary, Quiet Transcript's working row, then queued input. Same-role children sort by key. Child factories keep their rendering, mouse handling, and disposal; the host handles ordering and gaps through public TUI containers. The local TODO widget occupies the reference slot. Work Dock remains below the editor. Third-party widgets stay separate in Pi's default insertion order.
 
-- Disable: remove only `composer-layout/index.ts` (widgets then stack in Pi's default order). Other extensions still import `roles.ts` and `header-fill.ts`.
+Optional bottom pinning (`startup.pinBottom: true`) expands the startup header's `HEADER_FILL` row to the screen's spare rows. It is off by default; the full-frame render wrapper is installed only when enabled, independently of widget composition. See [the publisher contract](COMPOSITION.md#composer-layout-publish-an-above-editor-widget).
+
+- Disable: remove only `composer-layout/index.ts`; publishers fall back to Pi's ordinary widget API. Other extensions still import its helpers.
 
 ### links
 
@@ -345,7 +355,7 @@ Context % turns yellow, then red, at the `contextPercent` thresholds. When a rou
 
 ### startup
 
-`startup.ts`. Boxed header in place of Pi's startup banner: version, model and thinking level, directory, git branch with ahead/behind/changed/untracked marks, and loaded context files, skills, and prompts. While the transcript is shorter than the terminal, blank rows push the composer and footer to the bottom. Scrolls away with the first messages; display only. TUI only.
+`startup.ts`. Boxed header in place of Pi's startup banner: version, model and thinking level, directory, git branch with ahead/behind/changed/untracked marks, and loaded context files, skills, and prompts. With `startup.pinBottom: true`, blank rows push the composer and footer to the bottom while the transcript is shorter than the terminal. Bottom pinning is off by default. Scrolls away with the first messages; display only. TUI only.
 
 - Settings: `settings.json` → `startup`. `enabled: false` restores Pi's header:
 
@@ -355,7 +365,7 @@ Context % turns yellow, then red, at the `contextPercent` thresholds. When a rou
 | ----------- | ------- | -------- | ----------------------------------------------------------------------------- |
 | `enabled`   | `true`  | –        | Replace Pi's startup banner with the boxed header                             |
 | `maxWidth`  | `88`    | –        | Widest the header box grows, in terminal cells                                |
-| `pinBottom` | `true`  | –        | Keep the composer at the bottom of the screen while the conversation is short |
+| `pinBottom` | `false` | `false`  | Keep the composer at the bottom of the screen while the conversation is short |
 
 <!-- /settings -->
 
@@ -396,7 +406,7 @@ Work Dock has two states: a collapsed one-line count below the composer, and an 
 
 ### work-dock
 
-`work-dock/index.ts`. Collects rows from published providers and shows counts like `2 subagents · 1 process` below the composer. RPC clients get the collapsed counts only.
+`work-dock/index.ts`. Collects rows from published providers and shows counts like `󰚩 2 subagents ·  1 process` below the composer, using the same agent and process icons and theme colors as Quiet Transcript. Expanded rows begin with the colored icon and type name. Providers can choose an optional `icon` and theme `color`; status and selection keep their own styling. RPC clients get plain collapsed counts without icons or color.
 
 - With the composer empty, **↓** or **←** opens the roster. Use **↑**/**↓** to select, **Enter** to inspect, and **x** to stop the selected item. You’ll see a toast if the item doesn’t support stopping. Pressing **↑** on the first row closes the roster and returns focus to the composer. **Esc**, `Ctrl+C`, and `Ctrl+D` also close the roster.
 - Inspector keys: `Tab` (or `←`/`→`) switches Output / Details, `↑`/`↓`, `PageUp`/`PageDown`, `Ctrl+U`/`Ctrl+D`, `Home`/`End` scroll (scrolling up pauses following; `End` resumes), the tools-expand key (`app.tools.expand`, `Ctrl+O` by default) toggles the provider's view when offered, `Esc` goes back.
@@ -444,6 +454,7 @@ The checked-in rule grants `/skill:review` one `subagent` call with `definition:
 `subagents/index.ts` + modules (`tools.ts`, `run.ts`, `session.ts`, `registry.ts`, `status.ts`, `quiet.ts`, `saved.ts`, `activity-widget.ts`, `browser.ts`, `definitions.ts`, `config.ts`, `completion-notice.ts`, `supervisor-notice.ts`, `transcript-view.ts`, `prompt.md`, tests in `test/`). Delegates work to child subagent sessions and shows them in a live widget above the composer and in the Work Dock.
 
 - Tools registered: `subagent`, `subagent_message`, `subagent_status`, `subagent_stop`, `subagent_reply`, `contact_supervisor`. Children get a subset (`contact_supervisor` for asking the parent; `subagent` only while below `maxDepth`). Children have built-in `bash` but do not load or share `pi-processes`.
+- Runs default to background at depths 1 and 2. Depth-1 subagents can delegate; depth-2 subagents have no delegation tools. Background child results return to their owning subagent after its current turn; the owner stays live until those children finish and it handles their results. Stopping the owner stops its descendants.
 - Commands: `/subagents` browses runs and definitions (`←`/`→`/`Tab` switch tab, `↑`/`↓` select, `Enter` opens a run, `Esc` closes). Below the retained runs it lists transcripts saved by this session's earlier runs, which open read-only.
 - Definitions: Markdown files with front matter (`name`, `description`, optional `model`, `thinking`, `deny`, `hidden`, `guarded`, `resumable`) in `~/.pi/agent/subagents/` and, in trusted projects, `<repo>/.pi/subagents/`. A built-in `delegate` subagent always exists. Duplicate names within one scope are dropped with a warning.
 - `hidden: true` omits the definition from the model's subagent list. `guarded: true` requires manual policy approval for the launch's final arguments, even if the policy extension is unavailable. `resumable: false` prevents restarting a finished run by ID; it can still be inspected and, while live, stopped or steered.
@@ -457,7 +468,7 @@ The checked-in rule grants `/skill:review` one `subagent` call with `definition:
 | `defaultModel`                       | unset       | –        | Model for subagents whose request and definition name none (`provider/model` or a unique model ID); the parent's model when unset                                            |
 | `allowedModels`                      | `[]`        | –        | Allowed subagent models as exact `provider/model` IDs. A non-empty list limits all launches and supplies the tool's model choices; empty means unrestricted by this setting. |
 | `blockedModels`                      | `[]`        | –        | Models subagents may not run on; a launch naming one, or inheriting one from the parent, fails with the entry's message                                                      |
-| `maxDepth`                           | `2`         | –        | Deepest nesting of subagents; the main session is depth 0                                                                                                                    |
+| `maxDepth`                           | `2`         | –        | Deepest nesting of subagents (1–2); the main session is depth 0                                                                                                              |
 | `quietAfterSeconds`                  | `300`       | –        | Integer seconds without observable progress before reporting a run as quiet; 0 disables; maximum 2,147,483                                                                   |
 | `maxLiveRuns`                        | `4`         | –        | Live child sessions across the session, including waiting and nested runs                                                                                                    |
 | `maxRetainedRuns`                    | `20`        | –        | Finished runs kept for inspection and follow-up messages; older ones are dropped                                                                                             |
@@ -485,6 +496,23 @@ The checked-in rule grants `/skill:review` one `subagent` call with `definition:
 - Migrating from `agents`: close Pi and back up your Pi config and sessions. From the dotfiles root, run `node .pi/scripts/migrate-subagents.mjs --dry-run` to preview, then run it without `--dry-run` to move definitions and transcripts and update settings and saved entries. Add `--project <repo>` for each repo with `.pi/agents/` or project-level settings. If both old and new paths exist, the script reports the conflict without overwriting either.
 
 ## Review & files
+
+### todo
+
+`todo/` provides the `todo` tool and `/todos` command. The tool supports individual and atomic batch creation, dependency checks, status changes, ownership, metadata, filtering, and tombstones. Its task panel uses Composer Layout as an ordinary reference widget. Click the heading or press `Ctrl+Shift+T` to collapse it; completed tasks leave the panel on the next turn.
+
+This is a local MIT fork of `@juicesharp/rpiv-todo` 2.16.0. It keeps the tool schema, response format, task IDs, and `rpiv-todo-state` session entries, so existing sessions and goal/Slack readers keep working. Settings live under `todo`; tool guidance is set here to track only work that benefits from a task list. [`todo/api.ts`](todo/api.ts) publishes session-scoped task snapshots; see [the event contract](COMPOSITION.md#todo-task-change-snapshots) and [source attribution](todo/README.md).
+
+<!-- settings:todo -->
+
+| Key                         | Default          | Set here                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | What it does                                                                               |
+| --------------------------- | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `maxWidgetLines`            | `12`             | –                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | Maximum TODO content rows, including the heading and overflow summary; 0 hides the widget. |
+| `collapseKey`               | `"ctrl+shift+t"` | –                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | Collapse/expand key; off disables the shortcut. Reload after changing it.                  |
+| `guidance.promptSnippet`    | unset            | `"Track tasks when explicitly requested or when dependencies, blockers, or coordination make a checklist useful."`                                                                                                                                                                                                                                                                                                                                                                                                                                                          | TODO tool prompt snippet; unset uses built-in guidance.                                    |
+| `guidance.promptGuidelines` | unset            | `["Use `todo` only when the user asks for task tracking or the work has meaningful dependencies, blockers, or coordination to track. The number of steps alone is not a reason to use it.","Skip `todo` for routine installs, localized edits, follow-up tweaks, and their normal verification. Do not turn inspect, edit, and test into separate tasks for a small change.","When using `todo`, track meaningful milestones, mark work in progress when it starts, and mark it complete only after it is verified. Record blockers when they affect the remaining work."]` | TODO tool prompt guidelines; unset uses built-in guidance. Reload after changing them.     |
+
+<!-- /settings -->
 
 ### goal
 

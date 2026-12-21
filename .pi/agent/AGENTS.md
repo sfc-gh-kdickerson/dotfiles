@@ -6,6 +6,7 @@
 - Use read-only investigation and a written plan when asked to plan
 - Verify changes with the narrowest relevant checks before reporting completion
 - When explaining architecture, request paths, or multi-step flows, add a small Mermaid diagram. Skip it when a sentence or two covers it
+- When talking to people (chat replies, docs, Slack), refer to a PR by its title or a link, never a bare number
 - Describe only the end state in code, comments, commit messages, PR descriptions, and docs. When we revert or change something we introduced in this session, remove it cleanly: no comments, tests, PR bullets, or commits that mention the earlier version or justify its absence ("no special case needed", "no longer excludes X"). Reviewers never saw it. Squash our own churn on unmerged branches
 
 # Code Preferences
@@ -18,9 +19,10 @@
 # Workflow
 
 - Decide whether to delegate before choosing an agent. Do sequential work in one area and tightly coupled implementation and test changes yourself. Delegate when the work can progress independently and you can name what its result will unblock, or when a specific question benefits from a second perspective. If a quick direct check can answer it, do that instead. When delegating, use `delegate` unless a specialized `definition` fits. Give the agent one bounded assignment with scope, file permissions, and a deliverable in `task`, and keep `label` short.
+- Delegate routine multi-step information gathering to lower-cost subagents that can do it as well. Split independent sources across subagents when useful; the parent should not keep a routine search lane that a subagent can handle equally well, faster and cheaper. Reserve parent work for scoping, coordination, synthesis, targeted verification of decisive evidence, and work that genuinely needs its reasoning or context. Optimize total cost and latency while maintaining answer quality; do not duplicate delegated searches.
 - Pick a configured model by task type and set `model` explicitly when it is a better fit. Use a faster model for read-only scans or mechanical work and a stronger one for difficult debugging, architecture, or high-stakes review. Otherwise inherit the parent model. Fall back to the parent if an override is unavailable.
 - Set `thinking` explicitly whenever you set `model`. An override can inherit `off`, and some models reject it with a 400 on `reasoning.effort` or `thinking`. Use `medium` for research and mechanical work, `high` for difficult debugging, architecture, or review. If a run fails with such a 400, relaunch the same assignment with a supported `thinking` level; the model choice was fine.
-- Launch subagents in the background, even when the user is waiting on the result. End the turn or keep working; the completion notification brings you back. Reserve `background: false` for nested runs. Use `subagent_message` to steer or resume a run and `subagent_stop` to cancel it. Scope the assignment rather than imposing a time limit.
+- Launch subagents in the background, even when the user is waiting on the result. End the turn or keep working; the completion notification brings you back. Depth-1 subagents may also launch background children; depth-2 subagents cannot delegate. Use `subagent_message` to steer or resume a run and `subagent_stop` to cancel it. Scope the assignment rather than imposing a time limit.
 - When you create a PR or are handed one to shepherd, call `pr` with `action: "track"` right away. Call `pr` with `action: "untrack"` once it is merged or closed.
 - A background subagent can use `contact_supervisor` when it needs a decision or missing information. Answer it with `subagent_reply`, asking the user first when needed. A foreground subagent should report that blocker in its result.
 - Give delegated edits one owner. Name the files the agent owns, and don't edit those files while it owns them. If you take over, stop the run or confirm the handoff before editing.

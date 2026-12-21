@@ -4,30 +4,24 @@
     "mermaid": "streaming"
   },
   "theme": "catppuccin-mocha",
-  "contextTimeline": {
-    "weighting": "tokens"
-  },
   "footer": {
     "contextPercent": {
       "enabled": false
     }
   },
   "packages": [
-    "npm:@juicesharp/rpiv-todo",
     "npm:pi-vim",
     "./extensions/composer/index.ts",
     "./extensions/quiet-transcript/index.ts",
     "npm:@aliou/pi-processes",
     "npm:@juicesharp/rpiv-ask-user-question",
     "npm:pi-web-search",
-    "npm:billion-context@0.1.219",
-    "npm:@narumitw/pi-tool",
+    "npm:billion-context@0.1.218",
     "npm:@narumitw/pi-usage"
   ],
   "extensionChangelogVersions": {
     "{\"source\":\"npm:@aliou/pi-processes\",\"scope\":\"user\"}": "0.14.0",
     "{\"source\":\"npm:@narumitw/pi-stamp\",\"scope\":\"user\"}": "0.54.3",
-    "{\"source\":\"npm:@narumitw/pi-tool\",\"scope\":\"user\"}": "0.4.10",
     "{\"source\":\"npm:@narumitw/pi-usage\",\"scope\":\"user\"}": "0.71.2"
   },
   "editorPaddingX": 1,
@@ -38,9 +32,12 @@
     "showImages": false,
     "imageWidthCells": 60
   },
-  "hideThinkingBlock": false,
+  "hideThinkingBlock": true,
   "tuiMode": "regular",
   "quietStartup": true,
+  "startup": {
+    "pinBottom": false
+  },
   "cacheWarming": "idle",
   "enableInstallTelemetry": false,
   "doubleEscapeAction": "tree",
@@ -61,6 +58,16 @@
       "codemode": "minimal"
     },
     "diffLines": 8
+  },
+  "todo": {
+    "guidance": {
+      "promptSnippet": "Track tasks when explicitly requested or when dependencies, blockers, or coordination make a checklist useful.",
+      "promptGuidelines": [
+        "Use `todo` only when the user asks for task tracking or the work has meaningful dependencies, blockers, or coordination to track. The number of steps alone is not a reason to use it.",
+        "Skip `todo` for routine installs, localized edits, follow-up tweaks, and their normal verification. Do not turn inspect, edit, and test into separate tasks for a small change.",
+        "When using `todo`, track meaningful milestones, mark work in progress when it starts, and mark it complete only after it is verified. Record blockers when they affect the remaining work."
+      ]
+    }
   },
   "manualSkillToolPolicy": {
     "rules": [
