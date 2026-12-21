@@ -27,7 +27,7 @@ export const subagentSettings = section(
           "Models subagents may not run on; a launch naming one, or inheriting one from the parent, fails with the entry's message",
       },
     ),
-    maxDepth: int(2, "Deepest nesting of subagents; the main session is depth 0", { min: 1 }),
+    maxDepth: int(2, "Deepest nesting of subagents (1–2); the main session is depth 0", { min: 1, max: 2 }),
     quietAfterSeconds: int(
       300,
       "Integer seconds without observable progress before reporting a run as quiet; 0 disables; maximum 2,147,483",

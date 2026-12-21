@@ -1,6 +1,5 @@
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import { pathToFileURL } from "node:url";
 import {
   createAgentSession,
   createCodemodeExtension,
@@ -8,7 +7,6 @@ import {
   createToolSearchExtension,
   DefaultResourceLoader,
   estimateTokens,
-  getPackageDir,
   ProjectTrustStore,
   SessionManager,
   SettingsManager,
@@ -25,30 +23,20 @@ import { createBackendSession } from "./backend-session.ts";
 import type { Backends } from "./backends.ts";
 import { findBlockedModel, type BlockedModel } from "./config.ts";
 import { EMPTY_DENIALS, inheritDenials, type Denials } from "./definitions.ts";
+import type { ChildContext } from "./context.ts";
+import { cleanupFailure } from "./cleanup-error.ts";
 import type { Activity } from "./registry.ts";
 import type { ChildSession, SpawnRequest } from "./run.ts";
 import { sessionSource } from "./transcript-view.ts";
+import { loadPiMcpConfig } from "./mcp-config.ts";
 import { contentText, previewLines } from "./text.ts";
 
 const sharedPrompt = () => readFileSync(new URL("./prompt.md", import.meta.url), "utf8").trim();
 type McpConfig = ReturnType<NonNullable<McpExtensionOptions["loadConfig"]>>;
-type McpConfigLoader = (options: { cwd: string; agentDir: string; projectTrusted: boolean }) => McpConfig;
-const loadPiMcpConfig = async (): Promise<McpConfigLoader> => {
-  // Pi 1.6 exposes a config injection point but not its config reader from the SDK entry point.
-  const path = join(getPackageDir(), "dist", "extensions", "mcp", "config.js");
-  const module: { loadMcpConfig?: McpConfigLoader } = await import(pathToFileURL(path).href);
-  if (!module.loadMcpConfig) throw new Error(`Could not load Pi's MCP configuration reader: ${path}`);
-  return module.loadMcpConfig;
-};
 const canonical = (name: string) => name.replaceAll("-", "_");
 export const filterMcpConfig = (config: McpConfig, deny: Denials): McpConfig => {
   const denied = new Set(deny.mcp.map(canonical));
   return { ...config, servers: config.servers.filter(server => !denied.has(canonical(server.name))) };
-};
-
-type ChildContext = Pick<ExtensionContext, "cwd" | "isProjectTrusted" | "model" | "thinkingLevel"> & {
-  modelRegistry: Pick<ExtensionContext["modelRegistry"], "getAll">;
-  sessionManager: Pick<ExtensionContext["sessionManager"], "getSessionFile">;
 };
 
 export type Transcripts = "persist" | "memory";
@@ -189,6 +177,9 @@ const observeActivity = (session: AgentSession, emit: (activity: Activity) => vo
 const wrapSession = (session: AgentSession): ChildSession => {
   let closed = false;
   let closing: Promise<void> | undefined;
+  let aborting: Promise<void> | undefined;
+  let pending: Promise<void> | undefined;
+  const abort = () => (aborting ??= session.abort());
   let start = session.messages.length;
   return {
     activity: () => modelActivity(session),
@@ -198,19 +189,43 @@ const wrapSession = (session: AgentSession): ChildSession => {
         .slice(start)
         .flatMap(message => (message.role === "assistant" ? [contentText(message.content).trim()] : []))
         .findLast(Boolean) ?? "",
-    async prompt(task, onActivity) {
-      if (closed) throw new Error("Subagent session is closed");
+    async prompt(task, onActivity, signal) {
+      if (closed || pending) throw new Error("Subagent session is closed or already running");
+      signal.throwIfAborted();
+      let finish!: () => void;
+      pending = new Promise<void>(resolve => {
+        finish = resolve;
+      });
+      aborting = undefined;
+      const cancel = () => {
+        aborting = session.abort();
+        void aborting.catch(() => {});
+      };
       const unsubscribe = observeActivity(session, onActivity, () => performance.now());
+      const unsubscribeStart = session.subscribe(event => {
+        if (event.type === "agent_start" && (closed || signal.aborted)) cancel();
+      });
+      signal.addEventListener("abort", cancel, { once: true });
       start = session.messages.length;
       try {
+        signal.throwIfAborted();
         await session.prompt(task, { expandPromptTemplates: false });
+        signal.throwIfAborted();
         const last = session.messages.slice(start).findLast(message => message.role === "assistant");
         if (last?.stopReason === "error" || last?.stopReason === "aborted") {
           throw new Error(last.errorMessage ?? `Subagent ${last.stopReason}`);
         }
         return last ? contentText(last.content) : "";
       } finally {
+        signal.removeEventListener("abort", cancel);
+        unsubscribeStart();
         unsubscribe();
+        try {
+          await aborting;
+        } finally {
+          pending = undefined;
+          finish();
+        }
       }
     },
     async steer(message) {
@@ -219,13 +234,28 @@ const wrapSession = (session: AgentSession): ChildSession => {
       await session.steer(message, undefined, { source: "extension" });
     },
     transcript: sessionSource(session),
+    async checkpoint() {
+      return {
+        manager: session.sessionManager,
+        model: session.model && `${session.model.provider}/${session.model.id}`,
+        thinking: session.thinkingLevel,
+      };
+    },
     dispose() {
       closed = true;
       return (closing ??= (async () => {
         try {
-          await Promise.allSettled([session.abort(), session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" })]);
+          await abort();
         } finally {
-          session.dispose();
+          try {
+            await pending;
+          } finally {
+            try {
+              await session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+            } finally {
+              session.dispose();
+            }
+          }
         }
       })());
     },
@@ -252,7 +282,7 @@ export const createChild = async (
     mcp?: McpExtensionOptions;
   },
 ): Promise<ChildSession> => {
-  const reference = request.model ?? request.definition.model;
+  const reference = request.resume?.model ?? request.model ?? request.definition.model;
   const external = backends?.select(reference, blockedModels);
   const model = external ? undefined : resolveModel(reference, request.context);
   const qualified = model && `${model.provider}/${model.id}`;
@@ -298,8 +328,9 @@ export const createChild = async (
       options: {
         cwd,
         model: external.model,
-        thinking: request.thinking ?? request.definition.thinking,
+        thinking: request.resume?.thinking ?? request.thinking ?? request.definition.thinking,
         systemPrompt: [sharedPrompt(), request.definition.prompt].filter(Boolean).join("\n\n"),
+        resume: request.resume?.backend,
         signal: request.signal,
         requireUnrestrictedTools() {
           // Pi applies launch rules on the subagent tool itself, before the backend starts.
@@ -322,7 +353,8 @@ export const createChild = async (
       },
       alias: external.alias,
       name: external.name,
-      manager: childSessionManager(cwd, transcripts, request.context.sessionManager.getSessionFile(), request.run),
+      manager:
+        request.resume?.manager ?? childSessionManager(cwd, transcripts, request.context.sessionManager.getSessionFile(), request.run),
       settings,
     });
   }
@@ -364,10 +396,11 @@ export const createChild = async (
     agentDir: piAgentDir,
     settingsManager: settings,
     resourceLoader: resources,
-    sessionManager: childSessionManager(cwd, transcripts, request.context.sessionManager.getSessionFile(), request.run),
+    sessionManager:
+      request.resume?.manager ?? childSessionManager(cwd, transcripts, request.context.sessionManager.getSessionFile(), request.run),
     excludeTools: [...deny.tools],
     model,
-    thinkingLevel: request.thinking ?? request.definition.thinking ?? request.context.thinkingLevel,
+    thinkingLevel: request.resume?.thinking ?? request.thinking ?? request.definition.thinking ?? request.context.thinkingLevel,
   });
   const child = wrapSession(session);
   try {
@@ -376,7 +409,11 @@ export const createChild = async (
     request.signal.throwIfAborted();
     return child;
   } catch (error) {
-    await child.dispose();
+    try {
+      await child.dispose();
+    } catch (cleanupError) {
+      throw cleanupFailure(cleanupError);
+    }
     throw error;
   }
 };

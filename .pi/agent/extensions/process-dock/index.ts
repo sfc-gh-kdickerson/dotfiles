@@ -43,12 +43,13 @@ export default function processDock(pi: ExtensionAPI) {
       id: "processes",
       singular: "process",
       plural: "processes",
+      icon: "\uf0ae",
+      color: "bashMode",
       snapshot: () =>
         processes.filter(isLive).map(process => ({
           id: process.id,
           label: process.name,
           status: statusLabel(process.status),
-          secondary: "process",
           tone: process.status === "running" ? undefined : "warning",
         })),
       subscribe: view.subscribe,

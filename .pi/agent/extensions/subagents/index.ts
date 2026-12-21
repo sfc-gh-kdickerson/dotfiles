@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { getAgentDir, type ExtensionAPI, type ExtensionContext, type ExtensionFactory } from "@earendil-works/pi-coding-agent";
+import { getAgentDir, type ExtensionAPI, type ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import { effectiveSettings } from "../lib/settings.ts";
 import { publishSubagentRuns } from "../lib/subagent-runs.ts";
 import { readUserPolicy } from "../manual-skill-tool-policy/config.ts";
@@ -11,6 +11,7 @@ import { loadBackends } from "./backends.ts";
 import { browseSubagents, inspectSubagent } from "./browser.ts";
 import { renderSubagentCompletion } from "./completion-notice.ts";
 import { parseSubagentSettings } from "./config.ts";
+import type { ChildContext } from "./context.ts";
 import { loadDefinitions, type Definition } from "./definitions.ts";
 import { QUIET_MESSAGE, renderSubagentQuiet } from "./quiet-notice.ts";
 import { isLive } from "./registry.ts";
@@ -35,7 +36,7 @@ const projectRoot = (cwd: string): string => {
 };
 
 export default function subagents(pi: ExtensionAPI) {
-  let current: { runtime: SubagentRuntime<ExtensionContext>; dispose(): Promise<void> } | undefined;
+  let current: { runtime: SubagentRuntime<ChildContext>; dispose(): Promise<void> } | undefined;
   let definitions: ReadonlyMap<string, Definition> = new Map();
   const runtime = () => {
     if (!current) throw new Error("Subagents are not available for this session");
@@ -85,7 +86,7 @@ export default function subagents(pi: ExtensionAPI) {
     const backends = loadBackends(piAgentDir);
     for (const error of [...loaded.errors, ...backends.errors]) report(error);
     const launchSettings = { ...settings, backendModels: backends.choices(settings.blockedModels), claimsBackend: backends.claims };
-    const instance: SubagentRuntime<ExtensionContext> = createSubagentRuntime({
+    const instance: SubagentRuntime<ChildContext> = createSubagentRuntime({
       settings,
       definitions,
       onError: report,
@@ -149,7 +150,7 @@ export default function subagents(pi: ExtensionAPI) {
     });
     const stopTracking = publishSubagentTracking(pi.events, instance);
     const source = { ...instance.registry, definitions, quiet };
-    const activity = mountActivity(ctx, instance.registry, settings.activityWidget);
+    const activity = mountActivity(pi.events, ctx, instance.registry, settings.activityWidget);
     const unpublishRuns = publishSubagentRuns(pi.events, {
       snapshot: () =>
         instance.registry

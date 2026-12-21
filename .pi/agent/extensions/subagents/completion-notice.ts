@@ -9,10 +9,14 @@ export const renderSubagentCompletion = createTranscriptNoticeRenderer<Completio
   if (!match) return;
   const [, outcome, label, id, result] = match;
   const failed = outcome === "failed";
+  const attempt =
+    typeof details?.attempt === "number" && Number.isInteger(details.attempt) && details.attempt > 0
+      ? `attempt ${details.attempt}`
+      : undefined;
   return {
     status: failed ? "failed" : "done",
     tone: failed ? "error" : "success",
-    fields: [typeof details?.model === "string" ? details.model : undefined, label],
+    fields: [attempt, typeof details?.model === "string" ? details.model : undefined, label],
     details: [`Run ID: ${id}`],
     markdown: result,
   };

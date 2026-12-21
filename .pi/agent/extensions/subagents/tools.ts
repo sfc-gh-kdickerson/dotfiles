@@ -1,8 +1,9 @@
 import { resolve } from "node:path";
 import { Type } from "typebox";
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { takeToolApproval } from "../manual-skill-tool-policy/api.ts";
 import { findBlockedModel, type SubagentSettings } from "./config.ts";
+import { snapshotChildContext, type ChildContext } from "./context.ts";
 import { isThinking, THINKING, type Definition, type Denials } from "./definitions.ts";
 import type { SubagentRuntime, ToolResponse } from "./run.ts";
 import { singleLine } from "./text.ts";
@@ -28,7 +29,7 @@ type LaunchSettings = Pick<SubagentSettings, "allowedModels" | "blockedModels" |
 export const registerSubagentTools = (
   pi: ExtensionAPI,
   scope: {
-    runtime(): SubagentRuntime<ExtensionContext>;
+    runtime(): SubagentRuntime<ChildContext>;
     definitions(): ReadonlyMap<string, Definition>;
     parentId?: string;
     deny?: Denials;
@@ -56,7 +57,7 @@ export const registerSubagentTools = (
       name: "subagent",
       label: "Subagent",
       description:
-        "Assign a task to a subagent. Work directly on routine tasks. Delegate when independent work can run in parallel, a review benefits from a second perspective, or the user asks for it. Prefer one subagent; use more only for distinct assignments. Reuse an existing subagent for follow-ups with subagent_message. The root defaults to background; nested runs are foreground only." +
+        "Assign a task to a subagent. Work directly on routine tasks. Delegate when independent work can run in parallel, a review benefits from a second perspective, or the user asks for it. Prefer one subagent; use more only for distinct assignments. Reuse an existing subagent for follow-ups with subagent_message. Runs default to background, including nested runs. Depth-1 subagents may delegate; depth-2 subagents cannot." +
         ` At most ${maxLiveRuns} runs can be live at once across the session, including nested runs; a launch past that fails.`,
       outputSchema: launched,
       parameters: Type.Object({
@@ -76,12 +77,13 @@ export const registerSubagentTools = (
         const { model, thinking } = params;
         if (model !== undefined && typeof model !== "string") throw new Error("Invalid model override");
         if (thinking !== undefined && !isThinking(thinking)) throw new Error("Unknown thinking level");
+        const context = snapshotChildContext(ctx);
         return asResult(
           await scope
             .runtime()
             .launch(
-              { ...params, model, thinking, cwd: resolve(ctx.cwd, params.cwd ?? ".") },
-              { context: ctx, parentId: scope.parentId, deny: scope.deny, approved },
+              { ...params, model, thinking, cwd: resolve(context.cwd, params.cwd ?? ".") },
+              { context, parentId: scope.parentId, deny: scope.deny, approved },
               signal,
             ),
         );
@@ -106,8 +108,8 @@ export const registerSubagentTools = (
       description: "Steer one of your running subagents or resume a completed run in its original context.",
       outputSchema: launched,
       parameters: Type.Object({ id, message: Type.String({ minLength: 1 }) }),
-      async execute(_call, params, signal) {
-        return asResult(await scope.runtime().message(params.id, params.message, scope.parentId, signal));
+      async execute(_call, params, signal, _update, ctx) {
+        return asResult(await scope.runtime().message(params.id, params.message, scope.parentId, signal, snapshotChildContext(ctx)));
       },
     });
   }

@@ -2,6 +2,7 @@ import { estimateTokens, type ExtensionContext, type Theme } from "@earendil-wor
 import { truncateToWidth } from "@earendil-works/pi-tui";
 import { dockWorking } from "../composer-layout/roles.ts";
 import { startTicker } from "../lib/tui.ts";
+import { decorativeInterval } from "../hyper-pi/api.ts";
 import type { Call } from "./call-store.ts";
 
 type UsageMessage = Parameters<typeof estimateTokens>[0] & { role: "assistant" };
@@ -84,7 +85,7 @@ export const createWorkingIndicator = (source: WorkingSource) => {
     stopTicker = undefined;
   };
   const startTimer = (): void => {
-    stopTicker ??= startTicker(80, () => {
+    stopTicker ??= startTicker(decorativeInterval(), () => {
       if (!agentRunning) return stopTimer();
       sync();
       if (source.hasActiveCalls()) source.requestRender();

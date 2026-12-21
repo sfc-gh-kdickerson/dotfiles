@@ -52,8 +52,10 @@ test("one-shot requests share the subagent UI and stop controls without consumin
   });
   assert.equal(spawns, 0);
   assert.ok(runtime.registry.stop(child.id));
+  await runtime.registry.complete(child.id, child.attempt, { state: "failed", error: "startup cancelled" });
   const replacement = runtime.registry.start(childInput);
   assert.ok(runtime.registry.stop(replacement.id));
+  await runtime.registry.complete(replacement.id, replacement.attempt, { state: "failed", error: "startup cancelled" });
   const live = runtime.registry.get(tracked.id);
   assert.ok(live && "session" in live);
   assert.equal(live.session.transcript, transcript);
@@ -80,9 +82,11 @@ test("one-shot requests share the subagent UI and stop controls without consumin
   });
   completed.finish({ state: "done", result: "Pass: all material requirements are supported" });
   assert.match(runtime.status(completed.id, true).text, /done/);
+  await runtime.registry.released(completed.id);
   const done = runtime.registry.get(completed.id);
-  assert.ok(done && "session" in done);
-  assert.equal(done.session.transcript, transcript);
+  assert.ok(done?.state === "done" && done.retained);
+  assert.equal("session" in done, false);
+  assert.deepEqual(done.retained.transcript.messages(), transcript.messages());
   assert.throws(() => runtime.registry.resume(completed.id), /cannot be resumed/);
   await assert.rejects(runtime.message(completed.id, "Review again", undefined, undefined), /cannot be steered or resumed/);
   assert.equal(spawns, 0);

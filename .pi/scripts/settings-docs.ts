@@ -26,7 +26,8 @@ import { sessionPrsSettings } from "../agent/extensions/session-prs/config.ts";
 import { settings as skillsList } from "../agent/extensions/skills-list.ts";
 import { settings as stock } from "../agent/extensions/stock.ts";
 import { toastSettings } from "../agent/extensions/toast/index.ts";
-import { settings as trimOutput } from "../agent/extensions/trim-output.ts";
+import { todoSettings } from "../agent/extensions/todo/config.ts";
+import { settings as hyperPi } from "../agent/extensions/hyper-pi/config.ts";
 import { settings as turnSummary } from "../agent/extensions/turn-summary/index.ts";
 import { workDockSettings } from "../agent/extensions/lib/work-dock-settings.ts";
 
@@ -51,7 +52,8 @@ export const sections: readonly Section[] = [
   startupUpdates,
   stock,
   toastSettings,
-  trimOutput,
+  todoSettings,
+  hyperPi,
   turnSummary,
   workDockSettings,
 ];

@@ -109,7 +109,11 @@ export function fakePi(options: FakePiOptions = {}): FakePi {
     sendMessage: options.sendMessage ?? ((message, delivery) => messages.push([message, delivery])),
     sendUserMessage: options.sendUserMessage ?? ((content, delivery) => userMessages.push([content, delivery])),
     appendEntry: options.appendEntry ?? ((customType, data) => entries.push([customType, data])),
+    appendUsage: noop,
+    registerPendingNamespace: noop,
+    getPendingNamespaces: () => [],
     exec: options.exec ?? (async () => ({ stdout: "", stderr: "", code: 0, killed: false, signal: undefined, truncated: false })),
+
     registerCommand: (name, command) => commands.push({ name, options: command }),
     registerShortcut: (shortcut, command) => shortcuts.push([shortcut, command]),
     registerTool: tool => tools.push(tool as AnyTool),

@@ -1,6 +1,7 @@
 import { AssistantMessageComponent, BashExecutionComponent, type Theme } from "@earendil-works/pi-coding-agent";
 import { type Component, type Container, sliceByColumn, truncateToWidth } from "@earendil-works/pi-tui";
 import { headline } from "./headline.ts";
+import { RENDER_DEPENDENCIES } from "../hyper-pi/cache-contract.ts";
 import { THINK_ICON } from "./draw.ts";
 import { drawInlineThinking, drawUserShell } from "./call-renderer.ts";
 import { foldsThinkingWith, type Level, thinkingFoldTarget } from "./config.ts";
@@ -89,6 +90,12 @@ const mountMinimalThinking = (
     drawn.set(this, { inputs, out });
     return out;
   };
+  const dependencyHost = proto as AssistantMessageComponent & { [RENDER_DEPENDENCIES]?: (width: number) => readonly unknown[] };
+  const previousDependencies = dependencyHost[RENDER_DEPENDENCIES];
+  const dependencies = function (this: AssistantMessageComponent) {
+    return [thinkingVisible(), getTheme(), states.get(this)];
+  };
+  dependencyHost[RENDER_DEPENDENCIES] = dependencies;
   proto.updateContent = update;
   proto.render = draw;
   return {
@@ -97,6 +104,10 @@ const mountMinimalThinking = (
     dispose() {
       if (proto.updateContent === update) proto.updateContent = updateContent;
       if (proto.render === draw) proto.render = render;
+      if (dependencyHost[RENDER_DEPENDENCIES] === dependencies) {
+        if (previousDependencies) dependencyHost[RENDER_DEPENDENCIES] = previousDependencies;
+        else delete dependencyHost[RENDER_DEPENDENCIES];
+      }
     },
   };
 };
@@ -197,6 +208,20 @@ export const mountInlineThinking = (
     syncVisibility(this);
     syncLabel(this);
   };
+  const dependencyHost = proto as AssistantMessageComponent & { [RENDER_DEPENDENCIES]?: (width: number) => readonly unknown[] };
+  const previousDependencies = dependencyHost[RENDER_DEPENDENCIES];
+  const dependencies = function (this: AssistantMessageComponent) {
+    return [
+      thinkingVisible(),
+      getTheme(),
+      live.has(this),
+      standalone.has(this),
+      streamingMessages.has(this),
+      visibility.get(this),
+      labels.get(this),
+    ];
+  };
+  dependencyHost[RENDER_DEPENDENCIES] = dependencies;
   proto.updateContent = update;
   proto.setExpanded = expand;
   proto.setHideThinkingBlock = setVisibility;
@@ -236,6 +261,10 @@ export const mountInlineThinking = (
       fold();
       thinkingMessages.clear();
       if (proto.updateContent === update) proto.updateContent = updateContent;
+      if (dependencyHost[RENDER_DEPENDENCIES] === dependencies) {
+        if (previousDependencies) dependencyHost[RENDER_DEPENDENCIES] = previousDependencies;
+        else delete dependencyHost[RENDER_DEPENDENCIES];
+      }
       if (proto.setHideThinkingBlock === setVisibility) proto.setHideThinkingBlock = setHideThinkingBlock;
       if (container.render === renderMerged) container.render = renderContainer;
       if (proto.setExpanded === expand) {

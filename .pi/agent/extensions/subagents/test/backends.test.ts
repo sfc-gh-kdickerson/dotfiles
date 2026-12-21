@@ -64,11 +64,11 @@ test("only explicit exact user aliases are admitted, blocks win, and discovery d
 });
 
 const fakeBackend = `
-  export async function createBackend({ cwd, model, thinking, systemPrompt, authorizeTool }) {
+  export async function createBackend({ cwd, model, thinking, systemPrompt, authorizeTool, resume }) {
     if (model !== "provider-model" || thinking !== "low" || !systemPrompt.includes("fixture definition")) {
       throw new Error("wrong backend options");
     }
-    let runs = 0;
+    let runs = resume?.runs ?? 0;
     let closed = false;
     let steer;
     return {
@@ -114,6 +114,7 @@ const fakeBackend = `
         return "delivered";
       },
       async close() { closed = true; },
+      async checkpoint() { closed = true; return { runs }; },
     };
   }
 `;
@@ -125,7 +126,7 @@ const setup = (t: { after(fn: () => void): void }, mode: "memory" | "persist", n
     nativeTools
       ? `export async function createBackend({ requireUnrestrictedTools }) {
           requireUnrestrictedTools();
-          return { run: async () => "started", steer: async () => "followup", close: async () => {} };
+          return { run: async () => "started", steer: async () => "followup", close: async () => {}, checkpoint: async () => ({}) };
         }`
       : fakeBackend,
   );
@@ -190,7 +191,17 @@ test("a backend with native tools cannot launch a run with Pi tool restrictions"
 for (const mode of ["memory", "persist"] as const) {
   test(`external runs use Pi tools and replay transcripts (${mode})`, async t => {
     const { runtime, cwd, owner, parentFile } = setup(t, mode);
+    const before = Date.now();
+    let toolStartedAt: number | undefined;
+    const unsubscribe = runtime.registry.subscribe(() => {
+      for (const run of runtime.registry.snapshot()) {
+        if (run.state !== "running") continue;
+        if (run.activity.activeTools?.length) toolStartedAt = run.session.transcript.toolStartedAt?.("backend-tool-1");
+      }
+    });
     const launch = await runtime.launch({ label: "first", task: "check", cwd, background: false }, owner);
+    unsubscribe();
+    assert.ok(toolStartedAt !== undefined && toolStartedAt >= before && toolStartedAt <= Date.now());
     assert.match(launch.text, /^reply 1/);
     assert.ok(launch.id);
     const result = await runtime.message(launch.id, "follow up");
@@ -200,16 +211,17 @@ for (const mode of ["memory", "persist"] as const) {
     assert.equal(run.activity.model, "Test backend");
     assert.equal(run.activity.effort, "low");
     assert.equal(run.activity.outputTokens?.count, 7);
+    assert.equal(run.retained!.transcript.toolStartedAt?.("backend-tool-1"), undefined);
     const expected = ["user", "assistant", "toolResult", "assistant", "user", "assistant", "toolResult", "assistant"];
     assert.deepEqual(
-      run.session.transcript.messages().map(message => message.role),
+      run.retained!.transcript.messages().map(message => message.role),
       expected,
     );
     const actions = runtime.status(launch.id, false, undefined, true);
     assert.match(actions.text, /read/);
     const saved = await listSaved(parentFile, new Set());
     if (mode === "memory") {
-      assert.equal(run.session.transcriptFile, undefined);
+      assert.equal(run.retained?.resume?.state.manager.isPersisted(), false);
       assert.ok(!existsSync(transcriptDir(parentFile)));
       assert.deepEqual(saved, []);
     } else {
@@ -261,7 +273,7 @@ test("launches must stay in a trusted workspace; steer reports delivery and stop
   const completed = runtime.registry.get(launch.id);
   assert.equal(completed?.state, "done");
   assert.equal(completed.result, "reply 1");
-  const prompts = completed.session.transcript.messages().flatMap(message => (message.role === "user" ? [message.content] : []));
+  const prompts = completed.retained!.transcript.messages().flatMap(message => (message.role === "user" ? [message.content] : []));
   assert.deepEqual(prompts, ["wait", "deliver", "not submitted"]);
   await runtime.message(launch.id, "wait");
   await setImmediate();

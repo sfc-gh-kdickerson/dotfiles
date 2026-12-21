@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { createEventBus, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import installTimeline from "../../context-timeline/index.ts";
+import installContextBar from "../../context-bar/index.ts";
 import { publishFooterSection } from "../api.ts";
 import { gitPhrases, phraseText } from "../git.ts";
 import installFooter from "../index.ts";
@@ -25,7 +25,7 @@ test("the footer renders published sections in order below the session row and f
     getAllTools: () => [],
   } as unknown as ExtensionAPI;
   installFooter(pi);
-  installTimeline(pi);
+  installContextBar(pi);
   const lifecycle: string[] = [];
   publishFooterSection(pi, {
     id: "extra",
@@ -42,7 +42,7 @@ test("the footer renders published sections in order below the session row and f
     hasUI: true,
     cwd: process.cwd(),
     getContextUsage: () => ({ tokens: 0, contextWindow: 500_000, percent: 0 }),
-    sessionManager: { getSessionFile: () => undefined, buildContextEntries: () => [] },
+    sessionManager: { getSessionId: () => "footer-test" },
     ui: {
       setFooter: (factory: FooterFactory) => {
         component = factory({ requestRender() {} } as Parameters<FooterFactory>[0], theme, {
@@ -61,7 +61,7 @@ test("the footer renders published sections in order below the session row and f
     const rows = component.render(80);
     assert.match(rows.at(-3) ?? "", /^no model /);
     assert.equal(rows.at(-2), "extra 80");
-    assert.match(rows.at(-1) ?? "", /^ctx ·+ · 0 \/ 500K · 0 folds$/);
+    assert.match(rows.at(-1) ?? "", /^ctx ·+ · 0 \/ 500K · folds \?$/);
     assert.equal(visibleWidth(rows.at(-1) ?? ""), 80);
     component.invalidate();
   } finally {

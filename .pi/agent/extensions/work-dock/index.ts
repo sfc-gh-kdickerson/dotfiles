@@ -72,7 +72,7 @@ export const createDockStore = (onChange: () => void, onError: (error: unknown) 
 const mount = (pi: ExtensionAPI, ctx: ExtensionContext, maxRows: number) => {
   let render: (() => void) | undefined;
   let rows: Row[] = [];
-  let counts: string[] = [];
+  let counts: { provider: DockProvider; label: string }[] = [];
   let selected = 0;
   const onError = (error: unknown) => ctx.ui.notify(`Work dock: ${error instanceof Error ? error.message : String(error)}`, "warning");
   const store = createDockStore(() => {
@@ -83,9 +83,10 @@ const mount = (pi: ExtensionAPI, ctx: ExtensionContext, maxRows: number) => {
     counts = store
       .groups()
       .flatMap(({ provider, rows }) =>
-        rows.length > 0 ? [`${rows.length} ${clean(rows.length === 1 ? provider.singular : provider.plural)}`] : [],
+        rows.length > 0 ? [{ provider, label: `${rows.length} ${clean(rows.length === 1 ? provider.singular : provider.plural)}` }] : [],
       );
-    if (ctx.mode === "rpc") ctx.ui.setWidget("work-dock", counts.length ? [counts.join(SEP)] : undefined, { placement: "belowEditor" });
+    if (ctx.mode === "rpc")
+      ctx.ui.setWidget("work-dock", counts.length ? [counts.map(({ label }) => label).join(SEP)] : undefined, { placement: "belowEditor" });
     render?.();
   }, onError);
   const collect = () => {
@@ -105,6 +106,8 @@ const mount = (pi: ExtensionAPI, ctx: ExtensionContext, maxRows: number) => {
     ctx.ui.setWidget(
       "work-dock",
       (tui: TUI, theme) => {
+        const identity = (provider: DockProvider, label: string) =>
+          theme.fg(provider.color ?? "muted", [clean(provider.icon ?? ""), label].filter(Boolean).join(" "));
         let composer: Composer | undefined;
         let expanded = false;
         let inspecting = false;
@@ -190,22 +193,26 @@ const mount = (pi: ExtensionAPI, ctx: ExtensionContext, maxRows: number) => {
             if (!rows.length || width <= 0) return [];
             const divider = theme.fg("dim", SEP);
             if (!expanded) {
-              const full = counts.join(divider);
+              const full = counts.map(({ provider, label }) => identity(provider, label)).join(divider);
               const summary = visibleWidth(full) <= width ? full : `${rows.length} active`;
               const hint = divider + theme.fg("dim", "↓/← expand");
               return [truncateToWidth(summary + (canOpen() && visibleWidth(summary + hint) <= width ? hint : ""), width)];
             }
             const limit = Math.max(1, Math.min(maxRows, Math.floor(tui.terminal.rows / 4) - 1));
             const start = windowStart(selected, rows.length, limit);
-            const lines = rows.slice(start, start + limit).map(({ row, depth }, i) => {
+            const lines = rows.slice(start, start + limit).map(({ row, provider, depth }, i) => {
               const status = clean(row.status);
               const secondary = row.secondary ? clean(row.secondary) : "";
               const isSelected = i + start === selected;
-              const prefix = (isSelected ? theme.fg("accent", "› ") : "  ") + "  ".repeat(depth);
+              const prefix =
+                (isSelected ? theme.fg("accent", "› ") : "  ") +
+                "  ".repeat(depth) +
+                identity(provider, clean(provider.singular)) +
+                divider;
               const suffix = status ? divider + theme.fg(row.tone ?? "text", status) : "";
               const budget = Math.max(1, width - visibleWidth(prefix + suffix));
               const label = truncateToWidth(clean(row.label), budget);
-              const base = prefix + (isSelected ? theme.fg("accent", label) : label) + suffix;
+              const base = prefix + theme.fg("text", label) + suffix;
               const detail = secondary ? divider + theme.fg("muted", secondary) : "";
               return truncateToWidth(base + (visibleWidth(base + detail) <= width ? detail : ""), width);
             });

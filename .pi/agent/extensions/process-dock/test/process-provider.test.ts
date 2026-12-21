@@ -56,7 +56,9 @@ function setup(status: string, enabled = true) {
 
 test("the bridge publishes live rows independently and withdraws them on shutdown", () => {
   const { provider, shutdown } = setup("running");
-  assert.equal(provider()?.snapshot()[0]?.id, "proc-1");
+  assert.equal(provider()?.icon, "\uf0ae");
+  assert.equal(provider()?.color, "bashMode");
+  assert.deepEqual(provider()?.snapshot()[0], { id: "proc-1", label: "dev server", status: "running", tone: undefined });
   shutdown();
   assert.equal(provider(), undefined);
 });

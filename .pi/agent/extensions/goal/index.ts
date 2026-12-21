@@ -9,6 +9,7 @@ import { inline, multiline, textOf } from "../lib/text.ts";
 import { publishToolPresentation } from "../quiet-transcript/api.ts";
 import { requestSubagentTracking, type TrackedRun } from "../subagents/tracking.ts";
 import { dockGoal } from "../composer-layout/roles.ts";
+import { setComposerWidget } from "../composer-layout/api.ts";
 import { goalSettings } from "./config.ts";
 import { hasRunningWork, openTodos, todoText } from "./activity.ts";
 import { requestJudge, resolveJudgeModel, type JudgeResult } from "./judge.ts";
@@ -55,14 +56,17 @@ export function installGoalMode(pi: ExtensionAPI, dependencies: Partial<Dependen
   let idleReminderSent = false;
   const widget = (ctx: ExtensionContext) => {
     if (!ctx.hasUI) return;
-    if (!goal) ctx.ui.setWidget("goal", undefined);
+    if (!goal) setComposerWidget(pi.events, ctx, "goal", undefined);
     else if (ctx.mode === "tui")
-      ctx.ui.setWidget("goal", (tui, theme) => ({
+      setComposerWidget(pi.events, ctx, "goal", (tui, theme) => ({
         [dockGoal]: true as const,
         render: width => (goal ? renderGoal(goal, width, theme, Math.floor(tui.terminal.rows / 3)) : []),
         invalidate() {},
       }));
-    else ctx.ui.setWidget("goal", [`Goal · ${inline(goal.definition?.objective ?? goal.originalRequest)} · ${phaseLabel(goal)}`]);
+    else
+      setComposerWidget(pi.events, ctx, "goal", [
+        `Goal · ${inline(goal.definition?.objective ?? goal.originalRequest)} · ${phaseLabel(goal)}`,
+      ]);
   };
   const save = (next: Goal, ctx: ExtensionContext) => {
     goal = next;
@@ -123,7 +127,7 @@ export function installGoalMode(pi: ExtensionAPI, dependencies: Partial<Dependen
     generation++;
     offQueuedInput?.();
     offQueuedInput = undefined;
-    if (ctx.hasUI) ctx.ui.setWidget("goal", undefined);
+    if (ctx.hasUI) setComposerWidget(pi.events, ctx, "goal", undefined);
   });
   pi.on("input", (event, ctx) => {
     if (event.source !== "extension" && event.text.trim()) invalidate(ctx);

@@ -18,13 +18,14 @@ export default function subagentDock(pi: ExtensionAPI) {
           id: "subagents",
           singular: "subagent",
           plural: "subagents",
+          icon: "\u{f06a9}",
+          color: "toolTitle",
           snapshot: () =>
             runs.snapshot().map(({ id, parentId, label, state }) => ({
               id,
               parentId,
               label,
               status: state,
-              secondary: "subagent",
               tone: state === "waiting" ? "warning" : undefined,
             })),
           subscribe: runs.subscribe,

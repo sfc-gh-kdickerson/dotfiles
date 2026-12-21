@@ -1,4 +1,4 @@
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext, ThemeColor } from "@earendil-works/pi-coding-agent";
 
 export const COLLECT = "work-dock:v1:collect";
 export const CHANGED = "work-dock:v1:providers-changed";
@@ -16,6 +16,9 @@ export type DockProvider = {
   id: string;
   singular: string;
   plural: string;
+  /** Type identity, separate from row status and selection styling. */
+  icon?: string;
+  color?: ThemeColor;
   snapshot(): readonly DockRow[];
   subscribe(onChange: () => void): () => void;
   inspect?(rowId: string, ctx: ExtensionContext): void | Promise<void>;

@@ -11,6 +11,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { isKeyRelease, matchesKey, truncateToWidth, type TUI } from "@earendil-works/pi-tui";
 import { dockQueue } from "../composer-layout/roles.ts";
+import { setComposerWidget } from "../composer-layout/api.ts";
 import { windowStart } from "../lib/list.ts";
 import { inline } from "../lib/text.ts";
 import { publishQueuedUserInput } from "./api.ts";
@@ -53,12 +54,12 @@ export function registerQueue(pi: ExtensionAPI, config: () => ComposerConfig["qu
     const queue: readonly Item[] = state.items;
     if (queue.length === 0) {
       state = { ...state, selectedId: undefined };
-      ctx.ui.setWidget("steer-queue", undefined);
+      setComposerWidget(pi.events, ctx, "steer-queue", undefined);
       requestRender = undefined;
       tuiRef = undefined;
       return;
     }
-    ctx.ui.setWidget("steer-queue", (tui, theme) => {
+    setComposerWidget(pi.events, ctx, "steer-queue", (tui, theme) => {
       requestRender = () => tui.requestRender();
       tuiRef = tui;
       return {

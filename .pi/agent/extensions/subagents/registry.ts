@@ -37,24 +37,24 @@ export type Activity = {
   /** Provider retries after transient errors. */
   retries?: number;
 };
-type RunTiming = { startedAt: number; stateSince: number; lastActivityAt?: number };
+type RunTiming = { startedAt: number; stateSince: number; lastActivityAt?: number; attemptNumber: number };
 export type Question = { id: string; text: string; context?: string; finish: (answer?: string) => void };
 export type Attempt = { controller: AbortController };
-export type Run<Session> = RunInfo &
+export type Run<Session, Retained = unknown> = RunInfo &
   RunTiming &
   (
-    | { state: "starting"; attempt: Attempt }
+    | { state: "starting"; attempt: Attempt; retained?: Retained }
     | { state: "running"; attempt: Attempt; session: Session; activity: Activity }
     | { state: "waiting"; attempt: Attempt; session: Session; activity: Activity; question: Question }
-    | { state: "done"; session: Session; activity: Activity; result: string }
-    | { state: "failed"; activity?: Activity; error: string }
-    | { state: "stopped"; activity?: Activity }
+    | { state: "done"; retained?: Retained; activity: Activity; result: string }
+    | { state: "failed"; retained?: Retained; activity?: Activity; error: string }
+    | { state: "stopped"; retained?: Retained; activity?: Activity }
   );
-export type LiveRun<Session> = Extract<Run<Session>, { attempt: Attempt }>;
+export type LiveRun<Session, Retained = unknown> = Extract<Run<Session, Retained>, { attempt: Attempt }>;
 export type Outcome = { state: "done"; result: string } | { state: "failed"; error: string };
-export const isLive = <Session>(run: Run<Session>): run is LiveRun<Session> => "attempt" in run;
+export const isLive = <Session, Retained>(run: Run<Session, Retained>): run is LiveRun<Session, Retained> => "attempt" in run;
 
-export const lastProgress = <Session>(run: LiveRun<Session>) => {
+export const lastProgress = <Session, Retained>(run: LiveRun<Session, Retained>) => {
   const observed = run.state === "running" ? run.activity.progress : undefined;
   return observed && observed.at >= run.stateSince
     ? observed
@@ -74,6 +74,7 @@ const info = ({
   startedAt,
   stateSince,
   lastActivityAt,
+  attemptNumber,
 }: RunInfo & RunTiming): RunInfo & RunTiming => ({
   id,
   parentId,
@@ -87,13 +88,15 @@ const info = ({
   startedAt,
   stateSince,
   lastActivityAt,
+  attemptNumber,
 });
 
-export const createRunRegistry = <Session>({
+export const createRunRegistry = <Session, Retained = unknown>({
   maxDepth,
   maxLiveRuns,
   maxRetainedRuns = 20,
   dispose,
+  retain,
   onError,
   now = () => performance.now(),
 }: {
@@ -101,12 +104,17 @@ export const createRunRegistry = <Session>({
   maxLiveRuns: number;
   maxRetainedRuns?: number;
   dispose: (session: Session) => Promise<void>;
+  retain?: (session: Session, state: "done" | "failed" | "stopped") => Promise<Retained>;
   onError: (error: unknown) => void;
   now?: () => number;
 }) => {
-  const runs = new Map<RunId, Run<Session>>();
+  const runs = new Map<RunId, Run<Session, Retained>>();
   const listeners = new Set<() => void>();
-  const closings = new Set<Promise<void>>();
+  const closings = new Map<Promise<void>, RunInfo | undefined>();
+  const failedReleases = new Map<Session, { owner?: RunInfo; error: unknown }>();
+  const failedStartups = new Map<Attempt, { owner: RunInfo; error: unknown }>();
+  const failures = () => [...failedReleases.values(), ...failedStartups.values()];
+  const startings = new Map<Attempt, RunInfo>();
   const finished = new Set<RunId>();
   let closed = false;
   const emit = () => {
@@ -118,22 +126,63 @@ export const createRunRegistry = <Session>({
       }
     }
   };
-  const close = (session: Session) => {
+  const close = (session: Session, owner?: RunInfo, record?: Extract<Run<Session, Retained>, { state: "done" | "failed" | "stopped" }>) => {
+    const release = async () => {
+      try {
+        await dispose(session);
+      } catch (error) {
+        failedReleases.set(session, { owner, error });
+        throw error;
+      }
+    };
+    const save = async () => {
+      const retained = record && retain ? await retain(session, record.state) : undefined;
+      if (retained !== undefined && record && runs.get(record.id) === record) {
+        runs.set(record.id, { ...record, retained });
+        emit();
+      }
+    };
     const closing = Promise.resolve()
-      .then(() => dispose(session))
+      .then(async () => {
+        if (record?.state === "stopped") {
+          try {
+            await release();
+          } finally {
+            await save();
+          }
+        } else {
+          try {
+            await save();
+          } finally {
+            await release();
+          }
+        }
+      })
       .catch(onError);
-    closings.add(closing);
-    void closing.then(() => closings.delete(closing));
+    closings.set(closing, owner);
+    void closing.then(
+      () => closings.delete(closing),
+      () => closings.delete(closing),
+    );
+    return closing;
   };
   const requireSlot = () => {
     if (closed) throw new Error("The subagent registry is closed");
     const occupied = Array.from(runs.values()).filter(run => isLive(run) && !run.managed);
-    if (occupied.length >= maxLiveRuns) {
-      const held = occupied.map(run => `${run.id} · ${singleLine(run.label)} · ${run.state}`);
+    const pending = [...startings].filter(([attempt, run]) => !live(run.id, attempt));
+    const releasing = [...closings.values()].filter(run => !run?.managed);
+    const failed = failures().filter(({ owner }) => !owner?.managed);
+    if (occupied.length + pending.length + releasing.length + failed.length >= maxLiveRuns) {
+      const held = [
+        ...occupied.map(run => `${run.id} · ${singleLine(run.label)} · ${run.state}`),
+        ...pending.map(([, run]) => `${run.id} · ${singleLine(run.label)} · stopping startup`),
+        ...releasing.map(run => (run ? `${run.id} · ${singleLine(run.label)} · releasing resources` : "releasing child resources")),
+        ...failed.map(({ owner }) => `${owner?.id ?? "child"} · resource cleanup failed`),
+      ];
       throw new Error(`All ${maxLiveRuns} subagent slots are occupied:\n${held.join("\n")}`);
     }
   };
-  const live = (id: string, attempt: Attempt): LiveRun<Session> | undefined => {
+  const live = (id: string, attempt: Attempt): LiveRun<Session, Retained> | undefined => {
     const run = runs.get(id);
     return run && isLive(run) && run.attempt === attempt ? run : undefined;
   };
@@ -148,8 +197,6 @@ export const createRunRegistry = <Session>({
     if (finished.size <= maxRetainedRuns) return;
     const oldest = finished.values().next().value;
     if (oldest === undefined) return;
-    const previous = runs.get(oldest);
-    if (previous?.state === "done") close(previous.session);
     runs.delete(oldest);
     finished.delete(oldest);
   };
@@ -157,11 +204,12 @@ export const createRunRegistry = <Session>({
     const run = runs.get(id);
     if (!run || !isLive(run)) return false;
     const activity = "activity" in run ? run.activity : undefined;
-    runs.set(id, { ...info(run), state: "stopped", stateSince: now(), activity });
+    const stopped = { ...info(run), state: "stopped" as const, stateSince: now(), activity };
+    runs.set(id, stopped);
     for (const child of runs.values()) if (child.parentId === id) stopTree(child.id);
     if (run.state === "waiting") run.question.finish();
     run.attempt.controller.abort();
-    if ("session" in run) close(run.session);
+    if ("session" in run) close(run.session, run, stopped);
     rememberFinished(id);
     return true;
   };
@@ -186,7 +234,6 @@ export const createRunRegistry = <Session>({
       }
       const depth = (parent?.depth ?? 0) + 1;
       if (depth > maxDepth) throw new Error(`Maximum subagent depth is ${maxDepth}`);
-      if (parent && input.background) throw new Error("Nested subagents must run in the foreground");
       const startedAt = now();
       const run = {
         ...input,
@@ -194,17 +241,20 @@ export const createRunRegistry = <Session>({
         depth,
         startedAt,
         stateSince: startedAt,
+        attemptNumber: 1,
         state: "starting" as const,
         attempt: { controller: new AbortController() },
       };
+      if (!run.managed) startings.set(run.attempt, run);
       runs.set(run.id, run);
       emit();
       return run;
     },
     attach(id: string, attempt: Attempt, session: Session, activity: Activity) {
+      startings.delete(attempt);
       const run = live(id, attempt);
       if (run?.state !== "starting") {
-        close(session);
+        close(session, runs.get(id));
         return false;
       }
       runs.set(id, { ...run, state: "running", stateSince: now(), session, activity });
@@ -236,41 +286,62 @@ export const createRunRegistry = <Session>({
       }
       return false;
     },
-    complete(id: string, attempt: Attempt, outcome: Outcome) {
+    quarantineStartup(attempt: Attempt, error: unknown) {
+      const owner = startings.get(attempt);
+      if (!owner) return;
+      failedStartups.set(attempt, { owner, error });
+      startings.delete(attempt);
+    },
+    async complete(id: string, attempt: Attempt, outcome: Outcome) {
+      startings.delete(attempt);
       const run = live(id, attempt);
       if (!run) return false;
       for (const child of runs.values()) if (child.parentId === id) stopTree(child.id);
       if (run.state === "waiting") run.question.finish();
       const stateSince = now();
-      if (outcome.state === "done" && "session" in run) {
-        runs.set(id, { ...info(run), ...outcome, stateSince, session: run.session, activity: run.activity });
-      } else {
-        const error = outcome.state === "failed" ? outcome.error : "Subagent session was not initialized";
-        const activity = "activity" in run ? run.activity : undefined;
-        runs.set(id, { ...info(run), state: "failed", stateSince, error, activity });
-        if ("session" in run) close(run.session);
-      }
+      const completed =
+        outcome.state === "done" && "session" in run
+          ? { ...info(run), ...outcome, stateSince, activity: run.activity }
+          : {
+              ...info(run),
+              state: "failed" as const,
+              stateSince,
+              error: outcome.state === "failed" ? outcome.error : "Subagent session was not initialized",
+              activity: "activity" in run ? run.activity : undefined,
+            };
+      runs.set(id, completed);
+      const closing = "session" in run ? close(run.session, run, completed) : undefined;
       rememberFinished(id);
       emit();
+      await closing;
+      const failure = "session" in run ? failedReleases.get(run.session) : undefined;
+      if (failure) throw failure.error;
       return true;
     },
     resume(id: string, parentId?: RunId) {
       const previous = requireOwned(id, parentId);
+      const parent = parentId ? runs.get(parentId) : undefined;
+      if (parentId !== undefined && (!parent || !isLive(parent))) {
+        throw new Error("Only an active subagent can resume a child");
+      }
       if (previous.managed) throw new Error("This run is controlled by its owning extension and cannot be resumed");
       if (previous.state !== "done") throw new Error("Only a completed run can be resumed");
+      if ([...closings.values()].some(run => run?.id === id)) throw new Error("Subagent resources are still being released");
+      const failure = failures().find(({ owner }) => owner?.id === id);
+      if (failure) throw failure.error;
       requireSlot();
-      const { result: _result, ...rest } = previous;
       const startedAt = now();
-      const { model, effort } = rest.activity;
       const run = {
-        ...rest,
-        state: "running" as const,
+        ...info(previous),
+        state: "starting" as const,
+        retained: previous.retained,
         startedAt,
         stateSince: startedAt,
         lastActivityAt: undefined,
-        activity: { model, effort, status: "Thinking…", output: [] },
+        attemptNumber: previous.attemptNumber + 1,
         attempt: { controller: new AbortController() },
       };
+      startings.set(run.attempt, run);
       finished.delete(id);
       runs.set(id, run);
       emit();
@@ -282,19 +353,29 @@ export const createRunRegistry = <Session>({
       if (stopped) emit();
       return stopped;
     },
+    async released(id: string) {
+      await Promise.all([...closings].filter(([, run]) => run?.id === id).map(([closing]) => closing));
+      const failure = failures().find(({ owner }) => owner?.id === id);
+      if (failure) throw failure.error;
+    },
     async shutdown() {
       if (!closed) {
         closed = true;
         for (const [id, run] of runs) {
           if (isLive(run)) stopTree(id);
-          else if (run.state === "done") close(run.session);
         }
         runs.clear();
         finished.clear();
         emit();
         listeners.clear();
       }
-      await Promise.all(closings);
+      await Promise.all(closings.keys());
+      if (failures().length) {
+        throw new AggregateError(
+          failures().map(({ error }) => error),
+          "Could not release all subagent executors",
+        );
+      }
     },
   };
 };

@@ -4,6 +4,7 @@ import { AssistantMessageComponent, getMarkdownTheme, initTheme } from "@earendi
 import { KeybindingsManager, setKeybindings, stripTerminalSequences, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
 import quietTranscript from "../agent/extensions/quiet-transcript/index.ts";
 import { publishToolPresentation, requestQuietTranscript } from "../agent/extensions/quiet-transcript/api.ts";
+import { createTranscriptView, sessionSource } from "../agent/extensions/subagents/transcript-view.ts";
 
 const theme = { fg: (_role, text) => text, bold: text => text, italic: text => text };
 const keyText = () => "";
@@ -293,6 +294,98 @@ test("another transcript gets its own quiet rows and uses the two views", () => 
   );
   assert.equal(requestQuietTranscript(setup({ levels: { read: "native" } }, ["README.md"]).events)?.renderersFor("read"), undefined);
   assert.equal(requestQuietTranscript({ on() {}, emit() {} }), undefined);
+});
+
+test("a reopened subagent transcript preserves the active tool's actual start time", t => {
+  initTheme("dark", false);
+  let now = 1_000;
+  t.mock.method(Date, "now", () => now);
+  const listeners = new Set();
+  const args = { path: "CHILD.md" };
+  const source = sessionSource({
+    messages: [{ role: "assistant", content: [{ type: "toolCall", id: "child-1", name: "read", arguments: args }] }],
+    state: {},
+    isStreaming: true,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    getToolDefinition: () => undefined,
+    sessionManager: { getCwd: () => "/project" },
+    settingsManager: { getOutputPad: () => 0, getHideThinkingBlock: () => true, getCodeBlockIndent: () => "  " },
+  });
+  now = 2_000;
+  for (const listener of listeners) listener({ type: "tool_execution_start", toolCallId: "child-1", toolName: "read", args });
+  const h = setup({}, ["fixture"]);
+  const open = () => {
+    const view = createTranscriptView(
+      source,
+      { requestRender() {} },
+      {
+        quiet: requestQuietTranscript(h.events),
+        theme,
+        elapsedMs: () => now - 1_000,
+        changed() {},
+      },
+    );
+    view.toggle();
+    return view;
+  };
+  now = 61_000;
+  const first = open();
+  assert.match(stripTerminalSequences(first.render(100).join("\n")), /59\.0s/);
+  now = 62_000;
+  assert.match(stripTerminalSequences(first.render(100).join("\n")), /1m00s/);
+  first.dispose();
+  now = 121_000;
+  const reopened = open();
+  try {
+    assert.match(stripTerminalSequences(reopened.render(100).join("\n")), /1m59s/);
+    for (const listener of listeners)
+      listener({
+        type: "tool_execution_end",
+        toolCallId: "child-1",
+        toolName: "read",
+        result: { content: [] },
+        isError: false,
+        durationMs: 119_000,
+      });
+    assert.equal(source.toolStartedAt("child-1"), undefined);
+  } finally {
+    reopened.dispose();
+  }
+});
+
+test("another transcript's live row uses its host's run clock", t => {
+  let now = 61_000;
+  t.mock.method(Date, "now", () => now);
+  const h = setup({}, ["fixture"]);
+  const quiet = requestQuietTranscript(h.events);
+  quiet.restore([], { elapsedMs: () => now - 1_000, toolStartedAt: () => 2_000 });
+  quiet.observe({ type: "agent_start" });
+  const args = { path: "CHILD.md" };
+  quiet.observe({
+    type: "message_end",
+    message: {
+      role: "assistant",
+      content: [{ type: "toolCall", id: "child-1", name: "read", arguments: args }],
+      usage: { output: 0 },
+    },
+  });
+  quiet.renderersFor("read").renderCall(args, theme, {
+    toolCallId: "child-1",
+    args,
+    cwd: "/project",
+    executionStarted: true,
+    isPartial: true,
+    expanded: false,
+    outputPad: 0,
+    invalidate() {},
+    keyText,
+  });
+  assert.match(stripTerminalSequences(quiet.liveRows(theme, 100).join("\n")), /1m 0s.*59\.0s/);
+  now = 62_000;
+  assert.match(stripTerminalSequences(quiet.liveRows(theme, 100).join("\n")), /1m 1s.*1m00s/);
 });
 
 test("skill reads keep their label, expanded header, and failures", () => {

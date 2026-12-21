@@ -60,6 +60,8 @@ for (const sourceFirst of [true, false]) {
     if (sourceFirst) await bridge.emit("session_start", {}, ctx);
     const [provider] = collect();
     assert.equal(provider?.id, "subagents");
+    assert.equal(provider.icon, "\u{f06a9}");
+    assert.equal(provider.color, "toolTitle");
     assert.equal(listeners.size, 1);
     assert.equal(widget, undefined);
 
@@ -74,7 +76,6 @@ for (const sourceFirst of [true, false]) {
       parentId: "root",
       label: "Child",
       status: "waiting",
-      secondary: "subagent",
       tone: "warning",
     });
     await provider.inspect?.("child", ctx);

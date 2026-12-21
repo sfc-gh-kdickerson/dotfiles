@@ -32,7 +32,7 @@ const setup = (t: TestContext, threshold = 1000) => {
   return { registry, notices, messages, advance, now: () => now };
 };
 
-test("alerts without incoming events, once per quiet stretch, and re-arms on progress", t => {
+test("alerts without incoming events, once per quiet stretch, and re-arms on progress", async t => {
   const { registry, notices, advance, now } = setup(t);
   const run = registry.start(input);
   const expectNotice = { id: run.id, rootId: run.id, quietFor: 1000 };
@@ -54,8 +54,9 @@ test("alerts without incoming events, once per quiet stretch, and re-arms on pro
   assert.deepEqual(notices, [expectNotice, expectNotice]);
   advance(1000);
   assert.equal(notices.length, 2);
-  registry.complete(run.id, run.attempt, { state: "done", result: "ok" });
+  await registry.complete(run.id, run.attempt, { state: "done", result: "ok" });
   const resumed = registry.resume(run.id);
+  registry.attach(run.id, resumed.attempt, null, activity);
   registry.update(run.id, run.attempt, { ...activity, progress: { at: now(), detail: "stale callback" } });
   advance(1000);
   assert.deepEqual(notices, [expectNotice, expectNotice, expectNotice]);

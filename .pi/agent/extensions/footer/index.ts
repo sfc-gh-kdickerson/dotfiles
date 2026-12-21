@@ -1,6 +1,7 @@
 // Replaces Pi's footer with the session row (see layout.ts), routed-model labels (routing.ts), MCP health (mcp.ts), and git state (git.ts).
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { onComposerModeReader } from "../composer/api.ts";
+import { invalidateContextUsage, readContextUsage } from "../hyper-pi/api.ts";
 import { compactCount } from "../lib/format.ts";
 import type { GitStatus } from "../lib/git.ts";
 import { flag, group, int, ms, readSettings, section, type Config } from "../lib/settings.ts";
@@ -122,8 +123,7 @@ export default function (pi: ExtensionAPI) {
         return routedLabel(model.name ?? model.id, routing, id => ctx.modelRegistry.find(model.provider, id)?.name);
       };
 
-      const contextUsage = fresh(500, () => ctx.getContextUsage());
-      usageChanged = contextUsage.reset;
+      usageChanged = () => invalidateContextUsage(ctx);
 
       const mcpStatus = fresh(1000, (): string => {
         if (servers.length === 0) return "";
@@ -152,7 +152,7 @@ export default function (pi: ExtensionAPI) {
           for (const section of sections) section.invalidate?.();
         },
         render(width: number): string[] {
-          const usage = contextUsage();
+          const usage = readContextUsage(ctx);
           const level = pi.getThinkingLevel();
           const win = usage?.contextWindow ?? ctx.model?.contextWindow;
           const pct = config.contextPercent.enabled && usage?.percent != null ? `${usage.percent.toFixed(1)}%` : undefined;

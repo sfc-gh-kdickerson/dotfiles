@@ -3,8 +3,8 @@
 // Display only; every key still goes to the editor. It sits at the top of the transcript, so it scrolls
 // away with the first messages.
 //
-// The header ends with composer-layout's `HEADER_FILL`, so while the conversation is shorter than the terminal
-// blank rows after it push the editor and footer to the bottom of the screen.
+// With startup.pinBottom enabled, the header ends with composer-layout's `HEADER_FILL`; blank rows
+// after it push the editor and footer to the bottom while the conversation is shorter than the terminal.
 //
 // Set `"quietStartup": true` in settings.json to hide the resource listing below it.
 import { VERSION, type ExtensionAPI, type Theme } from "@earendil-works/pi-coding-agent";
@@ -19,7 +19,7 @@ export const settings = section(
   group({
     enabled: flag(true, "Replace Pi's startup banner with the boxed header"),
     maxWidth: int(88, "Widest the header box grows, in terminal cells", { min: 24 }),
-    pinBottom: flag(true, "Keep the composer at the bottom of the screen while the conversation is short"),
+    pinBottom: flag(false, "Keep the composer at the bottom of the screen while the conversation is short"),
   }),
 );
 
@@ -86,7 +86,7 @@ const render = (
 
 export default function (pi: ExtensionAPI) {
   let generation = 0; // a newer session start retires the load still in flight
-  pi.on("session_start", async (_event, ctx) => {
+  pi.on("session_start", (_event, ctx) => {
     if (ctx.mode !== "tui") return;
     const config = readSettings(pi, settings, ctx);
     if (!config.enabled) return;
@@ -134,10 +134,11 @@ export default function (pi: ExtensionAPI) {
     });
 
     // Outside a repository, or without git, the branch row stays out.
-    const status = await readRepoStatus(ctx.cwd, { timeoutMs: 3000 });
-    if (status && mine === generation) {
-      git = status;
-      redraw?.();
-    }
+    void readRepoStatus(ctx.cwd, { timeoutMs: 3000 }).then(status => {
+      if (status && mine === generation) {
+        git = status;
+        redraw?.();
+      }
+    });
   });
 }

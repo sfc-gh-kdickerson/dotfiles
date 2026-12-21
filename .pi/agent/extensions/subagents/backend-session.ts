@@ -2,7 +2,7 @@ import type { AssistantMessage, StopReason, ToolResultMessage, UserMessage } fro
 import type { AgentSessionEvent, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
 import type { BackendEvent, CreateBackend } from "./backends.ts";
 import type { Activity } from "./registry.ts";
-import type { ChildSession } from "./run.ts";
+import type { ChildSession, ChildState } from "./run.ts";
 import { previewLines } from "./text.ts";
 import type { TranscriptSource } from "./transcript-view.ts";
 
@@ -24,6 +24,7 @@ export const createBackendSession = async ({
   let attempt: AbortSignal | undefined;
   let latestAttempt: AbortSignal | undefined;
   let closing: Promise<void> | undefined;
+  let checkpointing: Promise<ChildState> | undefined;
   const backend = await create({
     ...options,
     authorizeTool(tool, args, scope) {
@@ -32,9 +33,18 @@ export const createBackendSession = async ({
       options.authorizeTool(tool, args, scope);
     },
   });
-  const transcript: (AssistantMessage | ToolResultMessage | UserMessage)[] = [];
+  const checkpoint = backend.checkpoint?.bind(backend);
+  const transcript = manager
+    .buildSessionContext()
+    .messages.filter(
+      (message): message is AssistantMessage | ToolResultMessage | UserMessage =>
+        message.role === "assistant" || message.role === "toolResult" || message.role === "user",
+    );
   const listeners = new Set<(event: AgentSessionEvent) => void>();
+  const toolStarts = new Map<string, number>();
   const emit = (event: AgentSessionEvent) => {
+    if (event.type === "tool_execution_start") toolStarts.set(event.toolCallId, Date.now());
+    else if (event.type === "tool_execution_end") toolStarts.delete(event.toolCallId);
     for (const listener of listeners) listener(event);
   };
   const append = (message: (typeof transcript)[number]) => {
@@ -57,6 +67,11 @@ export const createBackendSession = async ({
   let streaming: AssistantMessage | undefined;
   let reply = "";
   let toolSequence = 0;
+  const usedToolIds = new Set(
+    transcript.flatMap(message =>
+      message.role === "assistant" ? message.content.flatMap(part => (part.type === "toolCall" ? [part.id] : [])) : [],
+    ),
+  );
   const assistant = (): AssistantMessage => ({
     role: "assistant",
     content: [],
@@ -106,6 +121,7 @@ export const createBackendSession = async ({
         return () => listeners.delete(listener);
       },
       toolDefinition: () => undefined,
+      toolStartedAt: id => toolStarts.get(id),
       cwd: options.cwd,
       display: {
         outputPad: settings.getOutputPad(),
@@ -114,7 +130,7 @@ export const createBackendSession = async ({
       },
     },
     async prompt(task, onActivity, signal) {
-      if (closing || attempt) throw new Error("Subagent backend is closed or already running");
+      if (closing || checkpointing || attempt) throw new Error("Subagent backend is closed or already running");
       signal.throwIfAborted();
       attempt = latestAttempt = signal;
       current = initial;
@@ -177,7 +193,10 @@ export const createBackendSession = async ({
           case "tool-start": {
             if (seen.has(event.id)) return;
             seen.add(event.id);
-            const id = `backend-tool-${++toolSequence}`;
+            let id: string;
+            do id = `backend-tool-${++toolSequence}`;
+            while (usedToolIds.has(id));
+            usedToolIds.add(id);
             tools.set(event.id, { id, name: event.name, startedAt: performance.now() });
             open().content.push({ type: "toolCall", id, name: event.name, arguments: event.args });
             // The start event opens the live tool row; the assistant segment stores the call for replay.
@@ -236,8 +255,20 @@ export const createBackendSession = async ({
       }
       return result;
     },
+    checkpoint: checkpoint
+      ? () => {
+          if (closing || attempt) throw new Error("Cannot checkpoint an active or closed subagent backend");
+          return (checkpointing ??= checkpoint().then(data => ({ manager, model: alias, thinking: options.thinking, backend: data })));
+        }
+      : undefined,
     dispose() {
-      return (closing ??= Promise.resolve().then(() => backend.close()));
+      return (closing ??= Promise.resolve().then(async () => {
+        try {
+          await checkpointing?.catch(() => {});
+        } finally {
+          await backend.close();
+        }
+      }));
     },
   };
 };

@@ -1,18 +1,3 @@
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import type { TUI } from "@earendil-works/pi-tui";
-import { flag, group, readSettings, section } from "./lib/settings.ts";
-import { wrapMethod } from "./lib/patch.ts";
-import { withTui } from "./lib/tui.ts";
-
-export const settings = section("trimOutput", group({ enabled: flag(true, "Remove trailing plain spaces from rendered lines") }));
-
-const patchKey = Symbol.for("kaleb.trim-output.patch");
-const runtime = globalThis as typeof globalThis & { [patchKey]?: () => void };
-
-// Many components pad lines to the full width with plain spaces. Pi clears each line before writing it, so spaces
-// with nothing visible on them only cost bytes; a full redraw of a long transcript spends about a third of its
-// output on them. This drops them from every rendered line.
-
 const ESC = "\x1b";
 
 // Where the trailing run of spaces starts, skipping escape sequences after it, or -1 when there is none.
@@ -83,40 +68,27 @@ export const trimLine = (line: string): string => {
   return marksSpaces(head) ? line : head + line.slice(tail.end);
 };
 
-// Lines repeat from frame to frame, so results carry over from the previous frame.
-const createTrimmer = () => {
-  let previous = new Map<string, string>();
-  return (lines: readonly string[]): readonly string[] => {
-    const current = new Map<string, string>();
-    const out = lines.map(line => {
-      const trimmed = current.get(line) ?? previous.get(line) ?? trimLine(line);
-      current.set(line, trimmed);
-      return trimmed;
-    });
-    previous = current;
-    return out;
-  };
-};
-
-export default function (pi: ExtensionAPI) {
-  pi.on("session_start", (_event, ctx) => {
-    const { enabled } = readSettings(pi, settings, ctx);
-    if (!enabled || ctx.mode !== "tui") {
-      runtime[patchKey]?.();
-      delete runtime[patchKey];
-      return;
+// Frames and their line arrays are immutable. Retain only the preceding frame and its changed-line results.
+export function createTrimmer(): (lines: readonly string[]) => string[] {
+  let previousInput: readonly string[] | undefined;
+  let previousOutput: string[] | undefined;
+  let previousChanged = new Map<string, string>();
+  return lines => {
+    if (lines === previousInput) return previousOutput!;
+    const changed = new Map<string, string>();
+    const output = new Array<string>(lines.length);
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i]!;
+      if (previousInput && line === previousInput[i]) {
+        output[i] = previousOutput![i]!;
+      } else {
+        output[i] = changed.get(line) ?? previousChanged.get(line) ?? trimLine(line);
+        changed.set(line, output[i]!);
+      }
     }
-    withTui(ctx, "trim-output", tui => {
-      const trim = createTrimmer();
-      runtime[patchKey] = wrapMethod(
-        tui,
-        "render",
-        "trim-output",
-        render =>
-          function (this: TUI, width) {
-            return trim(render.call(this, width));
-          },
-      );
-    });
-  });
+    previousInput = lines;
+    previousOutput = output;
+    previousChanged = changed;
+    return output;
+  };
 }

@@ -6,7 +6,7 @@ import type { Theme } from "@earendil-works/pi-coding-agent";
 
 type Method = (this: unknown, ...args: never[]) => unknown;
 type MethodKeys<T> = { [K in keyof T]-?: T[K] extends Method ? K : never }[keyof T];
-type Chain = { readonly original: Method; readonly layers: Map<string, (next: Method) => Method> };
+type Chain = { readonly original: Method; readonly own: boolean; readonly layers: Map<string, (next: Method) => Method> };
 
 const CHAINS = Symbol.for("kaleb.pi.lib.patch");
 type Host = { [CHAINS]?: Map<PropertyKey, Chain> } & Record<PropertyKey, unknown>;
@@ -43,7 +43,7 @@ export function wrapMethod<T extends object, K extends MethodKeys<T>>(
   if (!chain) {
     const original = host[method as PropertyKey];
     if (typeof original !== "function") throw new TypeError(`${String(method)} is not a method`);
-    chain = { original: original as Method, layers: new Map() };
+    chain = { original: original as Method, own: Object.hasOwn(host, method), layers: new Map() };
     chains.set(method, chain);
   }
   const install = (c: Chain) => {
@@ -57,7 +57,8 @@ export function wrapMethod<T extends object, K extends MethodKeys<T>>(
     if (current.layers.get(owner) !== layer) return;
     current.layers.delete(owner);
     if (current.layers.size) return install(current);
-    host[method as PropertyKey] = current.original;
+    if (current.own === false) Reflect.deleteProperty(host, method);
+    else host[method as PropertyKey] = current.original;
     chains.delete(method);
   };
 }

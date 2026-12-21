@@ -22,6 +22,7 @@ const working: LiveRun<null> = {
   ...info,
   startedAt: 0,
   stateSince: 0,
+  attemptNumber: 1,
   state: "running",
   session: null,
   attempt: { controller: new AbortController() },

@@ -6,10 +6,11 @@ import { describeRunStatus, recentActions } from "../status.ts";
 
 const setup = (maxLiveRuns = 4, maxDepth = 2, now?: () => number) => {
   const disposed: string[] = [];
-  const registry = createRunRegistry<string>({
+  const registry = createRunRegistry<string, { conversation: string }>({
     maxLiveRuns,
     maxDepth,
     now,
+    retain: async session => ({ conversation: session }),
     dispose: async session => {
       disposed.push(session);
     },
@@ -40,7 +41,7 @@ test("runtime and preview settings have validated defaults and overrides", () =>
   assert.deepEqual(
     read({
       maxLiveRuns: 7,
-      maxDepth: 3,
+      maxDepth: 1,
       quietAfterSeconds: 0,
       allowedModels: ["q/n", "p/m", "q/n"],
       blockedModels: [{ model: "p/m", message: "Use q/n." }],
@@ -51,7 +52,7 @@ test("runtime and preview settings have validated defaults and overrides", () =>
     {
       allowedModels: ["p/m", "q/n"],
       blockedModels: [{ model: "p/m", message: "Use q/n." }],
-      maxDepth: 3,
+      maxDepth: 1,
       quietAfterSeconds: 0,
       maxLiveRuns: 7,
       maxRetainedRuns: 5,
@@ -68,6 +69,7 @@ test("runtime and preview settings have validated defaults and overrides", () =>
     { allowedModels: ["bare"] },
     { maxLiveRuns: 0 },
     { maxDepth: 2.5 },
+    { maxDepth: 3 },
     { quietAfterSeconds: -1 },
     { quietAfterSeconds: 2.5 },
     { quietAfterSeconds: 2_147_484 },
@@ -90,11 +92,13 @@ test("reserves slots during startup and while waiting, and enforces depth and ow
   const { registry, input } = setup(3);
   const parent = registry.start(input);
   registry.attach(parent.id, parent.attempt, "parent", activity);
-  assert.throws(() => registry.start({ ...input, parentId: parent.id }), /foreground/);
-  const child = registry.start({ ...input, parentId: parent.id, background: false });
+  const child = registry.start({ ...input, parentId: parent.id });
+  assert.equal(child.background, true);
   assert.equal(child.depth, 2);
   registry.attach(child.id, child.attempt, "child", activity);
-  assert.throws(() => registry.start({ ...input, parentId: child.id, background: false }), /depth is 2/);
+  for (const background of [true, false]) {
+    assert.throws(() => registry.start({ ...input, parentId: child.id, background }), /depth is 2/);
+  }
   assert.throws(() => registry.stop(child.id), /No child subagent/);
   registry.wait(child.id, child.attempt, { id: "question", text: "Which test?", finish: () => {} });
   const third = registry.start(input);
@@ -104,6 +108,18 @@ test("reserves slots during startup and while waiting, and enforces depth and ow
       `All 3 subagent slots are occupied:\n${parent.id} · Check tests · running\n${child.id} · Check tests · waiting\n${third.id} · Check tests · starting$`,
     ),
   );
+  await registry.shutdown();
+});
+
+test("nested resume requires a live owner", async () => {
+  const { registry, input } = setup();
+  const parent = registry.start(input);
+  registry.attach(parent.id, parent.attempt, "parent", activity);
+  const child = registry.start({ ...input, parentId: parent.id });
+  registry.attach(child.id, child.attempt, "child", activity);
+  await registry.complete(child.id, child.attempt, { state: "done", result: "child result" });
+  await registry.complete(parent.id, parent.attempt, { state: "done", result: "parent result" });
+  assert.throws(() => registry.resume(child.id, parent.id), /Only an active subagent can resume a child/);
   await registry.shutdown();
 });
 
@@ -118,14 +134,14 @@ test("stop cascades, resolves a waiting child once, and cannot be undone by late
   assert.equal(registry.stop(parent.id), true);
   assert.equal(registry.reply("question", "too late"), false);
   assert.deepEqual(answers, [undefined]);
-  assert.equal(registry.complete(child.id, child.attempt, { state: "done", result: "too late" }), false);
+  assert.equal(await registry.complete(child.id, child.attempt, { state: "done", result: "too late" }), false);
   assert.equal(registry.get(child.id)?.state, "stopped");
   assert(parent.attempt.controller.signal.aborted && child.attempt.controller.signal.aborted);
   await registry.shutdown();
   assert.deepEqual(disposed, ["child", "parent"]);
 });
 
-test("resume reuses a session with a fresh attempt and rejects stale events", async () => {
+test("resume retains conversation data, creates a fresh executor, and rejects stale attempts", async () => {
   const { registry, input, disposed } = setup();
   const run = registry.start(input);
   registry.attach(run.id, run.attempt, "session", activity);
@@ -134,13 +150,18 @@ test("resume reuses a session with a fresh attempt and rejects stale events", as
   assert.equal(registry.reply("question", "focused"), true);
   assert.equal(registry.reply("question", "duplicate"), false);
   assert.deepEqual(answers, ["focused"]);
-  registry.complete(run.id, run.attempt, { state: "done", result: "done" });
-  const resumed = registry.resume(run.id);
-  assert.equal(resumed.session, "session");
-  assert.notEqual(resumed.attempt, run.attempt);
-  assert.equal(registry.complete(run.id, run.attempt, { state: "failed", error: "late" }), false);
-  await registry.shutdown();
+  await registry.complete(run.id, run.attempt, { state: "done", result: "done" });
   assert.deepEqual(disposed, ["session"]);
+  assert.equal("session" in registry.get(run.id)!, false);
+  const resumed = registry.resume(run.id);
+  assert.equal(resumed.state, "starting");
+  assert.deepEqual(resumed.retained, { conversation: "session" });
+  assert.equal(resumed.attemptNumber, 2);
+  assert.notEqual(resumed.attempt, run.attempt);
+  registry.attach(run.id, resumed.attempt, "fresh session", activity);
+  assert.equal(await registry.complete(run.id, run.attempt, { state: "failed", error: "late" }), false);
+  await registry.shutdown();
+  assert.deepEqual(disposed, ["session", "fresh session"]);
   assert.throws(() => registry.start(input), /closed/);
 });
 
@@ -166,11 +187,12 @@ test("status reports observed activity, bounded previews, and fresh timing on re
   );
   assert.doesNotMatch(describe(true), /old line|\x1b|a{512}/);
   assert.match(describe(true), /two\nthree\nfour\nfive\na+…$/);
-  registry.complete(run.id, run.attempt, { state: "done", result: "not repeated" });
+  await registry.complete(run.id, run.attempt, { state: "done", result: "not repeated" });
   now += 2_000;
   assert.match(describe(), /Duration: 1m 5s$/);
   assert.doesNotMatch(describe(), /Active tools|not repeated/);
-  registry.resume(run.id);
+  const resumed = registry.resume(run.id);
+  registry.attach(run.id, resumed.attempt, "fresh session", activity);
   assert.match(
     describe(true),
     /running \(Thinking…\)[\s\S]*Elapsed: 0s\nNo activity observed yet\nLast progress: 0s ago[^\n]*\nNo output observed$/,
@@ -183,7 +205,7 @@ test("shutdown disposes late startup and only retains the 20 latest results", as
   for (let i = 0; i < 21; i++) {
     const run = registry.start(input);
     registry.attach(run.id, run.attempt, String(i), activity);
-    registry.complete(run.id, run.attempt, { state: "done", result: "done" });
+    await registry.complete(run.id, run.attempt, { state: "done", result: "done" });
   }
   assert.equal(registry.snapshot().length, 20);
   const starting = registry.start(input);

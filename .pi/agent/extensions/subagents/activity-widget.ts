@@ -1,6 +1,7 @@
-import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { dockActivity } from "../composer-layout/roles.ts";
+import { setComposerWidget } from "../composer-layout/api.ts";
 import { compactCount, elapsed } from "../lib/format.ts";
 import { railBudget, RAIL_CELLS, renderRail, type RailEntry } from "../lib/rail.ts";
 import type { ActivitySettings } from "./config.ts";
@@ -93,6 +94,7 @@ export const renderActivity = <Session>(
 };
 
 export const mountActivity = <Session>(
+  events: ExtensionAPI["events"],
   ctx: ExtensionContext,
   registry: {
     snapshot(): readonly Run<Session>[];
@@ -109,7 +111,9 @@ export const mountActivity = <Session>(
     timer = undefined;
     const runs = live();
     if (ctx.mode !== "tui") {
-      ctx.ui.setWidget(
+      setComposerWidget(
+        events,
+        ctx,
         "subagents",
         runs.length
           ? runs
@@ -132,7 +136,7 @@ export const mountActivity = <Session>(
     render?.();
   };
   if (ctx.mode === "tui") {
-    ctx.ui.setWidget("subagents", (tui, theme) => {
+    setComposerWidget(events, ctx, "subagents", (tui, theme) => {
       render = () => tui.requestRender();
       return {
         [dockActivity]: true as const,
@@ -150,6 +154,6 @@ export const mountActivity = <Session>(
   return () => {
     unsubscribe();
     clearTimeout(timer);
-    ctx.ui.setWidget("subagents", undefined);
+    setComposerWidget(events, ctx, "subagents", undefined);
   };
 };

@@ -72,12 +72,17 @@ export const collectToolPresentations = (events: Events): ReadonlyMap<string, To
   return presentations;
 };
 
+export type TranscriptTiming = {
+  elapsedMs?(): number;
+  toolStartedAt?(id: string): number | undefined;
+};
+
 /** Quiet tool rows for a transcript that Pi's interactive mode does not draw, such as a subagent's. */
 export type QuietTranscript = {
   /** Quiet renderers for a tool, or undefined when the tool keeps its own renderer. */
   renderersFor(name: string): ToolRenderers | undefined;
-  /** Seed the rows from messages already in the transcript. */
-  restore(messages: readonly { role?: string; content?: unknown }[]): void;
+  /** Seed rows and their timing from the running transcript. Tool start times use the wall clock. */
+  restore(messages: readonly { role?: string; content?: unknown }[], timing?: TranscriptTiming): void;
   /** Feed the transcript's session events; ones that do not shape tool rows are ignored. */
   observe(event: AgentSessionEvent): void;
   /** Status and detail rows for calls still running, which collapsed history omits; empty when none are running. */

@@ -1,6 +1,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth } from "@earendil-works/pi-tui";
 import { group, ms, readSettings, section } from "./lib/settings.ts";
+import { setComposerWidget } from "./composer-layout/api.ts";
 
 export const settings = section(
   "stock",
@@ -102,30 +103,26 @@ export default function (pi: ExtensionAPI) {
       stop = () => {
         controller.abort();
         clearTimeout(timer);
-        ctx.ui.setWidget(key, undefined);
+        setComposerWidget(pi.events, ctx, key, undefined);
         stop = undefined;
       };
 
       const draw = () =>
-        ctx.ui.setWidget(
-          key,
-          (_tui, theme) => ({
-            render(width) {
-              const fit = (text: string) => truncateToWidth(text, width);
-              if (!chart) return [theme.fg("dim", fit(`${ticker} · ${notice}`))];
-              const { last, change, currency, day, prices } = chart;
-              const delta = change === undefined ? "" : ` · ${change >= 0 ? "+" : ""}${change.toFixed(2)}%`;
-              const price = `${formatPrice.format(last)}${currency ? ` ${currency}` : ""}`;
-              const status = notice ? " · stale" : "";
-              return [
-                theme.fg("dim", fit(`${ticker} ${price}${delta}${status} · ${day}`)),
-                theme.fg(change === undefined ? "accent" : change < 0 ? "error" : "success", sparkline(prices, width)),
-              ];
-            },
-            invalidate() {},
-          }),
-          { placement: "aboveEditor" },
-        );
+        setComposerWidget(pi.events, ctx, key, (_tui, theme) => ({
+          render(width) {
+            const fit = (text: string) => truncateToWidth(text, width);
+            if (!chart) return [theme.fg("dim", fit(`${ticker} · ${notice}`))];
+            const { last, change, currency, day, prices } = chart;
+            const delta = change === undefined ? "" : ` · ${change >= 0 ? "+" : ""}${change.toFixed(2)}%`;
+            const price = `${formatPrice.format(last)}${currency ? ` ${currency}` : ""}`;
+            const status = notice ? " · stale" : "";
+            return [
+              theme.fg("dim", fit(`${ticker} ${price}${delta}${status} · ${day}`)),
+              theme.fg(change === undefined ? "accent" : change < 0 ? "error" : "success", sparkline(prices, width)),
+            ];
+          },
+          invalidate() {},
+        }));
 
       const refresh = async () => {
         try {

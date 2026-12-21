@@ -1,11 +1,8 @@
 git:
-  pagers:
+  diffRenderers:
     - colorArg: always
-      pager: >-
-        delta --config "$HOME/.config/delta/catppuccin.gitconfig"
-        --features=catppuccin-mocha --paging=never --line-numbers
-        --keep-plus-minus-markers --hunk-header-style=line-number
-        --hunk-header-decoration-style=none
+      command: >-
+        delta --config "$HOME/.config/delta/catppuccin.gitconfig" --features=catppuccin-mocha --paging=never --line-numbers --keep-plus-minus-markers --hunk-header-style=line-number --hunk-header-decoration-style=none
   autoRefresh: true
   autoFetch: false
   diffContextSize: 3

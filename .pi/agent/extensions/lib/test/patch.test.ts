@@ -80,3 +80,16 @@ test("a stale disposer does not remove the layer that replaced it", () => {
   stale();
   assert.deepEqual(box.value(), [1, 2]);
 });
+
+test("overlapping instance layers restore inherited dispatch in either disposal order", () => {
+  for (const reverse of [false, true]) {
+    const proto = { value: () => "original" };
+    const box = Object.create(proto) as typeof proto;
+    const removers = [wrapMethod(box, "value", "a", next => () => next()), wrapMethod(box, "value", "b", next => () => next())];
+    if (reverse) removers.reverse();
+    for (const remove of removers) remove();
+    assert.equal(Object.hasOwn(box, "value"), false);
+    proto.value = () => "replacement";
+    assert.equal(box.value(), "replacement");
+  }
+});

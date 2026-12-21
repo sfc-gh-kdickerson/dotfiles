@@ -15,6 +15,8 @@ export type BackendSession = {
   run(task: string, options: { signal: AbortSignal; onEvent(event: BackendEvent): void }): Promise<string>;
   steer(text: string): Promise<"delivered" | "followup">;
   close(): Promise<void>;
+  /** Releases the executor and returns native continuation data kept in Pi's memory. */
+  checkpoint?(): Promise<JsonObject>;
 };
 
 export type CreateBackend = (options: {
@@ -22,6 +24,7 @@ export type CreateBackend = (options: {
   model: string;
   thinking?: Thinking;
   systemPrompt: string;
+  resume?: JsonObject;
   signal: AbortSignal;
   requireUnrestrictedTools(): void;
   authorizeTool(name: string, args: Record<string, unknown>, scope?: "projection"): void;

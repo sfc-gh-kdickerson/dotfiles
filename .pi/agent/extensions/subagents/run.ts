@@ -1,14 +1,23 @@
 import { randomUUID } from "node:crypto";
 import type { JsonObject } from "@earendil-works/pi-ai";
+import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import type { SubagentSettings } from "./config.ts";
 import type { Definition, Denials, Thinking } from "./definitions.ts";
 import { watchQuietRuns } from "./quiet.ts";
+import { isCleanupFailure } from "./cleanup-error.ts";
 import { createRunRegistry, isLive, type Activity, type Attempt, type Outcome, type RunInfo } from "./registry.ts";
 import { describeQuietRun, describeRunStatus, resultStats, withPartial, type QuietDetails } from "./status.ts";
 import { singleLine } from "./text.ts";
 import type { TranscriptSource } from "./transcript-view.ts";
 import type { TrackedRequest, TrackedRun } from "./tracking.ts";
 import type { SupervisorAnswer, SupervisorQuestion } from "./supervisor-notice.ts";
+
+export type ChildState = {
+  manager: SessionManager;
+  model?: string;
+  thinking?: Thinking;
+  backend?: JsonObject;
+};
 
 export type ChildSession = {
   prompt(task: string, onActivity: (activity: Activity) => void, signal: AbortSignal): Promise<string>;
@@ -17,6 +26,8 @@ export type ChildSession = {
   /** The latest non-empty reply text since the current prompt began, kept when the run fails or is stopped. */
   lastReply(): string;
   dispose(): Promise<void>;
+  /** Data needed to create a fresh executor for this conversation. */
+  checkpoint?(): Promise<ChildState>;
   readonly transcript: TranscriptSource;
   /** The child's saved session file; absent when it lives in memory. */
   readonly transcriptFile?: string;
@@ -38,16 +49,28 @@ export type SpawnRequest<Context> = {
   inherited?: Denials;
   model?: string;
   thinking?: Thinking;
+  resume?: ChildState;
   signal: AbortSignal;
   ask(question: string, context?: string, signal?: AbortSignal): Promise<string>;
 };
-export type CompletionDetails = { model?: string };
+type SpawnContext<Context> = Pick<SpawnRequest<Context>, "context" | "definition" | "inherited" | "model" | "thinking">;
+export type RetainedChild<Context = unknown> = {
+  transcript: TranscriptSource;
+  resume?: { context: SpawnContext<Context>; state: ChildState };
+};
+export type CompletionDetails = { model?: string; attempt?: number };
 export type Notice =
   | { type: "question"; details: SupervisorQuestion }
   | { type: "answered"; details: SupervisorAnswer }
   | { type: "complete"; content: string; details: CompletionDetails }
   | { type: "quiet"; content: string; details: QuietDetails; background: boolean };
 export type ToolResponse = { text: string; id?: string; error?: boolean; data?: JsonObject };
+type AttemptInbox = {
+  messages: string[];
+  children: Set<Promise<ToolResponse> | symbol>;
+  prompting: boolean;
+  wake?: () => void;
+};
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const required = (value: string, field: string) => {
@@ -62,13 +85,39 @@ export const createSubagentRuntime = <Context>(options: {
   notify(notice: Notice): void;
   onError(error: unknown): void;
 }) => {
-  const registry = createRunRegistry<ChildSession>({
+  const contexts = new WeakMap<ChildSession, SpawnContext<Context>>();
+  const prompts = new WeakMap<ChildSession, Promise<string>>();
+  const registry = createRunRegistry<ChildSession, RetainedChild<Context>>({
     ...options.settings,
     dispose: session => session.dispose(),
+    async retain(session, state) {
+      if (state === "stopped") await prompts.get(session)?.catch(() => {});
+      const source = session.transcript;
+      const messages = [...source.messages()];
+      const cwd = source.cwd;
+      const display = { ...source.display };
+      const transcript: TranscriptSource = {
+        messages: () => messages,
+        streaming: () => undefined,
+        running: () => false,
+        subscribe: () => () => {},
+        toolDefinition: () => undefined,
+        cwd,
+        display,
+      };
+      const context = contexts.get(session);
+      if (state !== "done" || !context || !session.checkpoint) return { transcript };
+      try {
+        return { transcript, resume: { context, state: await session.checkpoint() } };
+      } catch (error) {
+        options.onError(error);
+        return { transcript };
+      }
+    },
     onError: options.onError,
   });
-  const attempts = new Map<string, Promise<ToolResponse>>();
-  const latest = new WeakMap<ChildSession, Attempt>();
+  const attempts = new Map<Attempt, Promise<ToolResponse>>();
+  const inboxes = new Map<Attempt, AttemptInbox>();
   const queuedFollowups = new Set<string>();
   let rootForeground = 0;
   let closed = false;
@@ -116,13 +165,31 @@ export const createSubagentRuntime = <Context>(options: {
       }
     });
   };
+  const spawn = async (run: RunInfo & { attempt: Attempt }, context: SpawnContext<Context>, resume?: ChildState) => {
+    const session = await options.spawn({
+      ...context,
+      run,
+      resume,
+      signal: run.attempt.controller.signal,
+      ask: (question, detail, toolSignal) => ask(run.id, question, detail, toolSignal),
+    });
+    contexts.set(session, context);
+    return registry.attach(run.id, run.attempt, session, session.activity()) ? session : undefined;
+  };
   const execute = (
-    run: RunInfo & { attempt: Attempt },
+    run: RunInfo & { attempt: Attempt; attemptNumber: number },
     getSession: () => Promise<ChildSession | undefined>,
     task: string,
     signal?: AbortSignal,
   ) => {
     const blockingRoot = !run.background && run.parentId === undefined;
+    const inbox: AttemptInbox = { messages: [], children: new Set(), prompting: false };
+    inboxes.set(run.attempt, inbox);
+    const owner = run.parentId ? registry.get(run.parentId) : undefined;
+    const parent = owner && isLive(owner) ? owner : undefined;
+    const parentInbox = run.background && parent ? inboxes.get(parent.attempt) : undefined;
+    const wake = () => inbox.wake?.();
+    run.attempt.controller.signal.addEventListener("abort", wake, { once: true });
     if (blockingRoot) rootForeground++;
     const stop = () => {
       if (registry.live(run.id, run.attempt)) registry.stop(run.id, run.parentId);
@@ -136,41 +203,65 @@ export const createSubagentRuntime = <Context>(options: {
       let session: ChildSession | undefined;
       try {
         session = registry.live(run.id, run.attempt) ? await getSession() : undefined;
-        if (!session || !registry.live(run.id, run.attempt)) return { text: "Subagent stopped", id: run.id, error: true };
-        latest.set(session, run.attempt);
-        const result = await session.prompt(
-          task,
-          activity => registry.update(run.id, run.attempt, activity),
-          run.attempt.controller.signal,
-        );
-        outcome = { state: "done", result };
+        if (!session || !registry.live(run.id, run.attempt)) {
+          await registry.complete(run.id, run.attempt, { state: "failed", error: "Subagent stopped" });
+          await registry.released(run.id);
+          return { text: "Subagent stopped", id: run.id, error: true };
+        }
+        let next = task;
+        while (true) {
+          inbox.prompting = true;
+          const prompt = session.prompt(next, activity => registry.update(run.id, run.attempt, activity), run.attempt.controller.signal);
+          prompts.set(session, prompt);
+          outcome = { state: "done", result: await prompt };
+          inbox.prompting = false;
+          while (registry.live(run.id, run.attempt) && !inbox.messages.length && inbox.children.size) {
+            await new Promise<void>(resolve => {
+              inbox.wake = resolve;
+            });
+            inbox.wake = undefined;
+          }
+          if (!registry.live(run.id, run.attempt) || !inbox.messages.length) break;
+          next = inbox.messages.splice(0).join("\n\n");
+        }
       } catch (error) {
+        if (isCleanupFailure(error)) registry.quarantineStartup(run.attempt, error);
         outcome = { state: "failed", error: errorText(error) };
       }
       // Read before completing: a failed run's session is closed once it is recorded.
       const partial = outcome.state === "failed" ? session?.lastReply() : undefined;
       const transcriptFile = session?.transcriptFile;
-      if (!registry.complete(run.id, run.attempt, outcome))
+      if (!(await registry.complete(run.id, run.attempt, outcome))) {
+        await registry.released(run.id);
         return { text: withPartial("Subagent stopped", session?.lastReply()), id: run.id, error: true };
+      }
       const body = outcome.state === "done" ? outcome.result : withPartial(outcome.error, partial);
       const stats = resultStats(registry.get(run.id), transcriptFile);
       const text = stats ? `${body}\n\n${stats}` : body;
       if (run.background) {
         const finished = registry.get(run.id);
         const model = finished && "activity" in finished ? finished.activity?.model : undefined;
-        announce({
-          type: "complete",
-          content: `Subagent ${outcome.state}: ${chain(run)}\nRun ID: ${run.id}\n\n${text}`,
-          details: { model },
-        });
+        const content = `Subagent ${outcome.state}: ${chain(run)}\nRun ID: ${run.id}\n\n${text}`;
+        if (parentInbox) {
+          if (parent && registry.live(parent.id, parent.attempt)) {
+            parentInbox.messages.push(content);
+            parentInbox.wake?.();
+          }
+        } else announce({ type: "complete", content, details: { model, attempt: run.attemptNumber } });
       }
       return { text, id: run.id, error: outcome.state === "failed", data: { id: run.id, label: run.label, result: text } };
     })().finally(() => {
       if (blockingRoot) rootForeground--;
       if (!run.background) signal?.removeEventListener("abort", stop);
-      attempts.delete(run.id);
+      attempts.delete(run.attempt);
+      inboxes.delete(run.attempt);
+      run.attempt.controller.signal.removeEventListener("abort", wake);
+      parentInbox?.children.delete(work);
+      parentInbox?.wake?.();
     });
-    attempts.set(run.id, work);
+    parentInbox?.children.add(work);
+    attempts.set(run.attempt, work);
+    if (run.background) void work.catch(options.onError);
     return work;
   };
   const requireResumable = (definition: string) => {
@@ -178,10 +269,23 @@ export const createSubagentRuntime = <Context>(options: {
       throw new Error(`Cannot resume ${definition}; start a new authorized run instead`);
     }
   };
-  const resume = (id: string, message: string, parentId?: string, signal?: AbortSignal) => {
-    requireResumable(registry.own(id, parentId).definition);
+  const resume = async (id: string, message: string, parentId?: string, signal?: AbortSignal, currentContext?: Context) => {
+    if (registry.own(id, parentId).state !== "done") throw new Error("Only a completed run can be resumed");
+    const owner = parentId ? registry.get(parentId) : undefined;
+    const parent = owner && isLive(owner) ? owner : undefined;
+    await registry.released(id);
+    signal?.throwIfAborted();
+    if (parentId !== undefined && (!parent || !registry.live(parent.id, parent.attempt))) {
+      throw new Error("Subagent owner is no longer running");
+    }
+    const previous = registry.own(id, parentId);
+    requireResumable(previous.definition);
+    if (previous.state !== "done") throw new Error("Only a completed run can be resumed");
+    const saved = "retained" in previous ? previous.retained?.resume : undefined;
+    if (!saved) throw new Error("This run has no resumable conversation checkpoint");
     const run = registry.resume(id, parentId);
-    const work = execute(run, async () => run.session, message, signal);
+    const context = currentContext === undefined ? saved.context : { ...saved.context, context: currentContext };
+    const work = execute(run, () => spawn(run, context, saved.state), message, signal);
     return run.background ? { text: `Resumed ${run.label}\nRun ID: ${id}`, id, data: { id, label: run.label } } : work;
   };
   return {
@@ -213,7 +317,7 @@ export const createSubagentRuntime = <Context>(options: {
           registry.update(run.id, run.attempt, next);
         },
         finish(outcome) {
-          registry.complete(run.id, run.attempt, outcome);
+          void registry.complete(run.id, run.attempt, outcome).catch(options.onError);
         },
       };
     },
@@ -230,23 +334,18 @@ export const createSubagentRuntime = <Context>(options: {
       if (definition.guarded && (owner.parentId !== undefined || !owner.approved)) {
         throw new Error(`${definitionName} requires manual tool approval`);
       }
-      const background = input.background ?? owner.parentId === undefined;
+      const background = input.background ?? true;
       const run = registry.start({ task, label, definition: definitionName, cwd: input.cwd, parentId: owner.parentId, background });
       const work = execute(
         run,
-        async () => {
-          const session = await options.spawn({
+        () =>
+          spawn(run, {
             context: owner.context,
-            run,
             definition,
             inherited: owner.deny,
             model: input.model,
             thinking: input.thinking,
-            signal: run.attempt.controller.signal,
-            ask: (question, context, toolSignal) => ask(run.id, question, context, toolSignal),
-          });
-          return registry.attach(run.id, run.attempt, session, session.activity()) ? session : undefined;
-        },
+          }),
         task,
         signal,
       );
@@ -254,42 +353,57 @@ export const createSubagentRuntime = <Context>(options: {
         ? { text: `Started ${definition.name}: ${label}\nRun ID: ${run.id}`, id: run.id, data: { id: run.id, label } }
         : work;
     },
-    async message(id: string, message: string, parentId?: string, signal?: AbortSignal): Promise<ToolResponse> {
+    async message(id: string, message: string, parentId?: string, signal?: AbortSignal, currentContext?: Context): Promise<ToolResponse> {
       required(message, "message");
       const previous = registry.own(id, parentId);
       if (previous.managed) throw new Error("This run is controlled by its owning extension and cannot be steered or resumed");
       if (previous.state === "running") {
-        const work = attempts.get(id);
+        const work = attempts.get(previous.attempt);
+        const inbox = inboxes.get(previous.attempt);
+        if (inbox && !inbox.prompting) {
+          inbox.messages.push(message);
+          inbox.wake?.();
+          return { text: `Steered ${previous.label}`, id, data: { id, label: previous.label } };
+        }
         const result = await previous.session.steer(message);
         if (result !== "followup") return { text: `Steered ${previous.label}`, id, data: { id, label: previous.label } };
         // A backend may request a follow-up only when it knows it did not submit the steer.
         requireResumable(previous.definition);
         signal?.throwIfAborted();
         if (queuedFollowups.has(id)) throw new Error("A follow-up is already queued for this subagent");
+        const owner = parentId ? registry.get(parentId) : undefined;
+        const parent = owner && isLive(owner) ? owner : undefined;
+        const parentInbox = parent ? inboxes.get(parent.attempt) : undefined;
         const canResume = () => {
           const current = registry.get(id);
           return (
             !closed &&
+            (parentId === undefined || (parent && registry.live(parent.id, parent.attempt))) &&
             current?.state === "done" &&
-            current.session === previous.session &&
-            latest.get(current.session) === previous.attempt &&
-            !attempts.has(id)
+            current.attemptNumber === previous.attemptNumber &&
+            !attempts.has(previous.attempt)
           );
         };
-        if (canResume()) return resume(id, message, parentId, signal);
+        if (canResume()) return resume(id, message, parentId, signal, currentContext);
         if (!work || !registry.live(id, previous.attempt)) throw new Error("Subagent is no longer streaming; retry to resume it");
         if (!previous.background) {
           await work;
           signal?.throwIfAborted();
           if (!canResume()) throw new Error("Subagent did not complete; follow-up was not sent");
-          return resume(id, message, parentId, signal);
+          return resume(id, message, parentId, signal, currentContext);
         }
         queuedFollowups.add(id);
+        const handoff = Symbol("queued follow-up");
+        parentInbox?.children.add(handoff);
         void work
           .then(() => {
-            if (canResume()) return resume(id, message, parentId);
+            if (canResume()) return resume(id, message, parentId, undefined, currentContext);
           })
-          .finally(() => queuedFollowups.delete(id))
+          .finally(() => {
+            queuedFollowups.delete(id);
+            parentInbox?.children.delete(handoff);
+            parentInbox?.wake?.();
+          })
           .catch(options.onError);
         return {
           text: `Queued a follow-up for ${previous.label} if the current attempt completes`,
@@ -299,11 +413,12 @@ export const createSubagentRuntime = <Context>(options: {
       }
       if (previous.state === "waiting") throw new Error("Subagent is waiting for subagent_reply");
       if (queuedFollowups.has(id)) throw new Error("A follow-up is already queued for this subagent");
-      return resume(id, message, parentId, signal);
+      return resume(id, message, parentId, signal, currentContext);
     },
     status(id: string, includeOutput = false, parentId?: string, includeActions = false): ToolResponse {
       const run = registry.own(id, parentId);
-      const actions = includeActions ? ("session" in run ? run.session.transcript.messages() : []) : undefined;
+      const transcript = "session" in run ? run.session.transcript : "retained" in run ? run.retained?.transcript : undefined;
+      const actions = includeActions ? transcript?.messages() : undefined;
       const text = describeRunStatus(run, registry.now(), includeOutput, actions);
       return { id, text, data: { id, label: run.label, state: run.state, text } };
     },
@@ -329,8 +444,7 @@ export const createSubagentRuntime = <Context>(options: {
     async shutdown() {
       closed = true;
       stopWatching();
-      await registry.shutdown();
-      await Promise.allSettled(attempts.values());
+      await Promise.allSettled([registry.shutdown(), ...attempts.values()]);
       await registry.shutdown();
     },
   };

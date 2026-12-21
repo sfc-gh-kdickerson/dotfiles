@@ -1,6 +1,7 @@
 import { type KeybindingHints, type Theme, type ToolRenderers } from "@earendil-works/pi-coding-agent";
 import { type Component, Container } from "@earendil-works/pi-tui";
 import type { ToolPresentation } from "./api.ts";
+import { RENDER_DEPENDENCIES } from "../hyper-pi/cache-contract.ts";
 import { createCallRenderer } from "./call-renderer.ts";
 import { createCallStore, isActive } from "./call-store.ts";
 import { type Config, type Level, TOOL_VIEWS, type ToolView } from "./config.ts";
@@ -34,13 +35,15 @@ export const createToolRows = (options: {
   presentations: ReadonlyMap<string, ToolPresentation>;
   levelOf(name: string): Level;
   thinkingVisible(): boolean;
+  /** Actual execution starts for tools replayed from a live transcript, in wall-clock milliseconds. */
+  toolStartedAt?(id: string): number | undefined;
   /** Whether inline thinking is mounted, so live thinking separates segments. */
   inlineThinking(): boolean;
   /** Called whenever a row renders, e.g. to keep a working indicator in sync. */
   onRender?(): void;
 }) => {
   const { levelOf, thinkingVisible } = options;
-  const calls = createCallStore(levelOf, Date.now, thinkingVisible);
+  const calls = createCallStore(levelOf, Date.now, thinkingVisible, options.toolStartedAt);
   let presentations = options.presentations;
   let renderer = createCallRenderer(options.config, calls.view, presentations, Date.now, thinkingVisible);
   let running = false;
@@ -49,7 +52,7 @@ export const createToolRows = (options: {
   const toolView = (expanded: boolean): ToolView => (expanded ? "expanded" : "collapsed");
   const liveThinking = () => options.inlineThinking() && running;
 
-  // A row draws the same lines until the store changes, unless a call it shows is still running (its time ticks).
+  // Settled rows reuse their frames; live calls still draw on every tick.
   const settled = (id: string): boolean => {
     const call = calls.view.getCall(id);
     if (!call || isActive(call)) return false;
@@ -66,7 +69,9 @@ export const createToolRows = (options: {
   };
 
   type Frame = { key: readonly unknown[]; lines: string[] };
-  const sameKey = (a: readonly unknown[], b: readonly unknown[]) => a.every((v, i) => v === b[i]);
+  const sameKey = (a: readonly unknown[], b: readonly unknown[]) => a.length === b.length && a.every((v, i) => v === b[i]);
+  const emptyLines: string[] = [];
+  const hiddenKey = [emptyLines];
 
   class Row implements Component {
     theme: Theme | undefined;
@@ -75,19 +80,36 @@ export const createToolRows = (options: {
     readonly id: string;
     // One frame per tool view, so switching back to a view reuses what it drew.
     private readonly frames = new Map<ToolView, Frame>();
+    private thoughts: { structure: number; ids: readonly string[] | undefined; values: readonly unknown[] } | undefined;
+    private settlement: { key: readonly unknown[]; value: boolean } | undefined;
 
     constructor(id: string) {
       this.id = id;
     }
 
-    render(width: number): string[] {
-      if (!this.theme) return [];
-      const view = toolView(this.expanded);
+    private inputs(width: number): readonly unknown[] {
       const call = calls.view.getCall(this.id);
+      const level = call && levelOf(call.name);
+      const segment = level === "persistent" ? undefined : calls.view.getSegment(this.id);
       const revision = call && presentations.get(call.name)?.revision?.(call.args);
-      const key = [
-        calls.structureVersion(),
+      const structure = calls.structureVersion();
+      if (!this.thoughts || this.thoughts.structure !== structure || this.thoughts.ids !== segment?.ids) {
+        const values = (segment?.ids ?? [this.id]).flatMap(id => [id, calls.view.getThought(id), calls.view.getThoughtAfter(id)]);
+        this.thoughts = {
+          structure,
+          ids: segment?.ids,
+          values: this.thoughts && sameKey(this.thoughts.values, values) ? this.thoughts.values : values,
+        };
+      }
+      // Only this row's calls and folded thoughts affect its history, not unrelated transcript events.
+      return [
+        this.expanded,
         calls.callVersion(this.id),
+        segment?.live,
+        !this.expanded && levelOf("thinking") === "minimal" && (level === "minimal" || level === "persistent")
+          ? calls.view.canPublish?.(this.id)
+          : undefined,
+        this.thoughts.values,
         thinkingVisible(),
         renderer,
         this.theme,
@@ -96,10 +118,36 @@ export const createToolRows = (options: {
         this.pad,
         revision,
       ];
+    }
+
+    private hiddenGroupMember(): boolean {
+      const call = calls.view.getCall(this.id);
+      const segment = call && levelOf(call.name) !== "persistent" ? calls.view.getSegment(this.id) : undefined;
+      return !!segment && !segment.live && segment.ids[0] !== this.id;
+    }
+
+    private isSettled(): boolean {
+      const call = calls.view.getCall(this.id);
+      const key = [calls.structureVersion(), calls.callVersion(this.id), thinkingVisible(), call && levelOf(call.name)];
+      if (!this.settlement || !sameKey(this.settlement.key, key)) this.settlement = { key, value: settled(this.id) };
+      return this.settlement.value;
+    }
+
+    [RENDER_DEPENDENCIES](): readonly unknown[] | undefined {
+      if (!this.theme) return undefined;
+      if (this.hiddenGroupMember()) return hiddenKey;
+      return this.isSettled() ? this.inputs(0) : undefined;
+    }
+
+    render(width: number): string[] {
+      if (!this.theme) return emptyLines;
+      if (this.hiddenGroupMember()) return emptyLines;
+      const view = toolView(this.expanded);
+      const key = this.inputs(width);
       const frame = this.frames.get(view);
       if (frame && sameKey(frame.key, key)) return frame.lines;
       const lines = renderer.drawCall(this.id, { th: this.theme, width, pad: " ".repeat(this.pad), keyText }, view);
-      if (settled(this.id)) this.frames.set(view, { key, lines });
+      if (this.isSettled()) this.frames.set(view, { key, lines });
       else this.frames.clear();
       return lines;
     }

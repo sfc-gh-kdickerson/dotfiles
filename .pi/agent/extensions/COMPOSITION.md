@@ -19,6 +19,7 @@ type JobStore = {
 export const showJobs = (pi: ExtensionAPI, jobs: JobStore) =>
   publishDockProvider(pi.events, {
     id: 'example-jobs', singular: 'job', plural: 'jobs',
+    icon: '◇', color: 'accent',
     snapshot: () => jobs.active().map((job) => ({
       id: job.id, label: job.name, status: job.phase, secondary: job.detail,
     })),
@@ -29,7 +30,10 @@ export const showJobs = (pi: ExtensionAPI, jobs: JobStore) =>
 Use a unique provider ID and stable row IDs within that provider. Return only
 rows that belong in the live roster, in display order. Update state before
 notifying subscribers. A `parentId` refers to another row from the same
-provider. An optional `inspect(rowId, ctx)` opens the provider's detail view;
+provider. Optional `icon` and `color` (a Pi `ThemeColor`) style the leading
+type marker and collapsed count. The singular name stays visible beside the
+icon; selection and row status have independent styling.
+An optional `inspect(rowId, ctx)` opens the provider's detail view;
 if it opens an overlay, await dismissal so the dock can restore focus.
 An optional `kill(rowId, ctx)` runs the provider's stop action. Return
 `false` if the row does not support it, return normally on success, and
@@ -92,21 +96,67 @@ pi.registerMessageRenderer('example:completed',
   })));
 ```
 
-## Composer Layout: assign a placement role
+## Composer Layout: publish an above-editor widget
 
-Use Pi's ordinary `setWidget` with `placement: 'aboveEditor'`. If a component
-needs one of the shared positions, put a marker from
-[`composer-layout/roles.ts`](composer-layout/roles.ts) on the component returned
-by the widget factory:
+Use [`setComposerWidget`](composer-layout/api.ts) for owned above-editor widgets.
+The host composes them into one public Pi widget and owns child creation,
+replacement, invalidation, and disposal. It forwards mouse events to the child
+at the painted position, including when edge blanks have been trimmed.
 
-- `dockActivity`: a small live activity group, such as running subagents.
-- `dockTurnSummary`: the final summary above the editor.
-- `dockWorking`: the live working pane below other widgets, followed only by queued input.
+```mermaid
+flowchart LR
+  Publishers[Owned widgets] -->|Pi events| Host[Composer Layout]
+  Host --> Above[One above-editor widget]
+  Packages[Package widgets] --> Separate[Separate Pi widgets]
+```
 
-For example, `{ [dockActivity]: true, render, invalidate }` opts a component
-into the activity slot. These are singleton roles, not a provider registry;
-leave ordinary widgets unmarked. The Composer Layout extension applies these
-roles in the TUI independently of Quiet Transcript.
+Put a marker from [`composer-layout/roles.ts`](composer-layout/roles.ts) on the
+component returned by the factory. Each component has at most one role:
+
+- `dockGoal`: the goal, before ordinary reference widgets.
+- Unmarked: reference widgets such as TODOs, PRs, and the stock chart.
+- `dockActivity`: live background activity, such as processes or subagents.
+- `dockTurnSummary`: the final turn summary.
+- `dockWorking`: Quiet Transcript's live working row.
+- `dockQueue`: queued input, closest to the editor.
+
+Widgets in the same slot sort by key, so updates and re-registration do not
+move them. Empty children add no rows; activity widgets and distinct groups
+have one blank row between them.
+
+```ts
+import { setComposerWidget } from './composer-layout/api.ts';
+import { dockActivity } from './composer-layout/roles.ts';
+
+setComposerWidget(pi.events, ctx, 'example-jobs', (tui, theme) => ({
+  [dockActivity]: true,
+  render: width => renderJobs(width, theme),
+  invalidate() {},
+  dispose() { stopUpdates(); },
+}));
+// Remove the child and dispose its resources.
+setComposerWidget(pi.events, ctx, 'example-jobs', undefined);
+```
+
+RPC string arrays and setups without Composer Layout use Pi's ordinary widget
+API. Work Dock stays below the editor. Third-party widgets are separate and
+retain Pi's insertion order relative to the host. Screen-bottom pinning is
+separate from composition and off by default. With `startup.pinBottom: true`,
+the host wraps the full-frame render to expand the header's `HEADER_FILL` marker;
+otherwise, it mounts the composite without a render wrapper.
+
+## TODO: task-change snapshots
+
+The local TODO extension publishes its panel directly through `setComposerWidget`.
+Other extensions can subscribe to `CHANGED` from [`todo/api.ts`](todo/api.ts),
+whose event name is `kaleb:todo:v1:changed`. The payload is a `TodoSnapshot`:
+`{ sessionId, tasks, nextId }`. It is emitted after a committed mutation and
+after branch replay, not for reads, no-ops, or failed mutations.
+
+Filter by `sessionId` before updating session-owned UI. Each payload is a cloned
+snapshot, not the store itself; treat it as read-only. The event is a change
+notification, not a replay log. Existing session consumers can continue reading
+`rpiv-todo-state` entries and `todo` tool-result details.
 
 ## Composer: decorate the active editor
 

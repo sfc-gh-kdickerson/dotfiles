@@ -60,7 +60,12 @@ const LIVE_THINKING_BREAK: Item = { t: "break" };
 const THOUGHT: Item = { t: "thought" };
 
 // Renderer observations hydrate call records; messages establish their position in the transcript.
-export const createCallStore = (levelOf: (name: string) => Level, now = Date.now, thinkingVisible = () => true) => {
+export const createCallStore = (
+  levelOf: (name: string) => Level,
+  now = Date.now,
+  thinkingVisible = () => true,
+  toolStartedAt?: (id: string) => number | undefined,
+) => {
   const calls = new Map<string, CallRecord>();
   const thoughts = new Map<string, string>();
   const thoughtsAfter = new Map<string, string>();
@@ -106,7 +111,7 @@ export const createCallStore = (levelOf: (name: string) => Level, now = Date.now
       call.durationMs = ctx.durationMs ?? call.durationMs;
     } else if (ctx.executionStarted) {
       if (isActive(call)) call.status = "running";
-      call.startedAt ??= now();
+      call.startedAt ??= toolStartedAt?.(call.id) ?? now();
     }
     const after = [call.name, call.args, call.output, call.details, call.status, call.durationMs, call.startedAt];
     if (after.some((v, i) => v !== before[i])) touch(call.id);
@@ -300,7 +305,7 @@ export const createCallStore = (levelOf: (name: string) => Level, now = Date.now
     startExecution(id: string) {
       lastCompletedMinimalCall = undefined;
       const call = calls.get(id);
-      if (call) call.startedAt ??= now();
+      if (call) call.startedAt ??= toolStartedAt?.(id) ?? now();
       touch(id);
     },
     finishExecution(id: string, isError: boolean, durationMs: number | undefined): boolean {

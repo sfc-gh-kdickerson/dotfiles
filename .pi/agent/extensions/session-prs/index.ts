@@ -3,6 +3,7 @@ import { truncateToWidth } from "@earendil-works/pi-tui";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { parsePr, samePr } from "../lib/gh.ts";
+import { setComposerWidget } from "../composer-layout/api.ts";
 import { readSessionPrs } from "./config.ts";
 import { detectEvent, eventMessage, prLabel, prRow, summarize, type PrEvent, type PrRow } from "./events.ts";
 import { readPr, type GhMetadata } from "./github.ts";
@@ -40,7 +41,7 @@ export default function sessionPrs(pi: ExtensionAPI) {
 
   const draw = () => {
     if (!ctx?.hasUI) return;
-    if (!urls.length) return ctx.ui.setWidget(widgetKey, undefined);
+    if (!urls.length) return setComposerWidget(pi.events, ctx, widgetKey, undefined);
     if (ctx.mode !== "tui") {
       ctx.ui.setWidget(
         widgetKey,
@@ -49,26 +50,22 @@ export default function sessionPrs(pi: ExtensionAPI) {
       return;
     }
     if (requestRender) return requestRender();
-    ctx.ui.setWidget(
-      widgetKey,
-      (tui, theme) => {
-        requestRender = () => tui.requestRender();
-        return {
-          render(width) {
-            if (width < 1) return [];
-            const { maxRows } = config;
-            const lines = urls.slice(0, maxRows).map(url => renderPrRow(url, meta.get(url), width, theme));
-            if (urls.length > maxRows) lines.push(theme.fg("dim", truncateToWidth(`+${urls.length - maxRows} more`, width, "…")));
-            return lines;
-          },
-          invalidate() {},
-          dispose() {
-            requestRender = undefined;
-          },
-        };
-      },
-      { placement: "aboveEditor" },
-    );
+    setComposerWidget(pi.events, ctx, widgetKey, (tui, theme) => {
+      requestRender = () => tui.requestRender();
+      return {
+        render(width) {
+          if (width < 1) return [];
+          const { maxRows } = config;
+          const lines = urls.slice(0, maxRows).map(url => renderPrRow(url, meta.get(url), width, theme));
+          if (urls.length > maxRows) lines.push(theme.fg("dim", truncateToWidth(`+${urls.length - maxRows} more`, width, "…")));
+          return lines;
+        },
+        invalidate() {},
+        dispose() {
+          requestRender = undefined;
+        },
+      };
+    });
   };
 
   const fetchMeta = (url: string): Promise<GhMetadata | undefined> => {

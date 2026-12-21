@@ -37,7 +37,7 @@ import {
 import { getKeybindings, isKeyRelease, matchesKey, truncateToWidth, type TUI } from "@earendil-works/pi-tui";
 import { getComposer } from "../composer/focus.ts";
 import { withTui } from "../lib/tui.ts";
-import { collectToolPresentations, provideQuietTranscript, type ToolPresentation } from "./api.ts";
+import { collectToolPresentations, provideQuietTranscript, type ToolPresentation, type TranscriptTiming } from "./api.ts";
 import { foldsHeld, setFoldsHeld } from "./fold-hold.ts";
 import { loadConfig, readConfig, toolLevel, TOOL_VIEWS, type ToolView } from "./config.ts";
 import { ACP_NUDGE, renderAcpNudge } from "./acp-nudge.ts";
@@ -46,6 +46,7 @@ import { mountInlineThinking, mountUserShell, type ThinkingMount } from "./think
 import { createToolRows } from "./tool-rows.ts";
 import { compactDelegateNotification } from "./delegate-notification.ts";
 import { createWorkingIndicator } from "./working.ts";
+import { setComposerWidget } from "../composer-layout/api.ts";
 
 type AssistantMessage = Parameters<AssistantMessageComponent["updateContent"]>[0];
 
@@ -172,13 +173,22 @@ export default function (pi: ExtensionAPI) {
   pi.registerToolRenderer((toolName, next) => rows.renderersFor(toolName) ?? next());
   // Other transcripts (an agent's, in its inspector) get their own rows with the same settings.
   provideQuietTranscript(pi.events, () => {
-    const own = createToolRows({ config, presentations, levelOf, thinkingVisible, inlineThinking: () => !!thinkingUI });
+    let timing: TranscriptTiming | undefined;
+    const own = createToolRows({
+      config,
+      presentations,
+      levelOf,
+      thinkingVisible,
+      inlineThinking: () => !!thinkingUI,
+      toolStartedAt: id => timing?.toolStartedAt?.(id),
+    });
     viewRows.add(new WeakRef(own));
     let runStartedAt = Date.now();
     let outputTokens = 0;
     return {
       renderersFor: own.renderersFor,
-      restore(messages) {
+      restore(messages, nextTiming) {
+        timing = nextTiming;
         own.restore(messages);
         thinkingUI?.refresh();
       },
@@ -196,7 +206,7 @@ export default function (pi: ExtensionAPI) {
       liveRows(theme, width) {
         const active = own.calls.activeMinimalCalls();
         if (!active.length) return [];
-        const stats = { elapsedMs: Date.now() - runStartedAt, tokens: outputTokens, estimated: false };
+        const stats = { elapsedMs: timing?.elapsedMs?.() ?? Date.now() - runStartedAt, tokens: outputTokens, estimated: false };
         return [truncateToWidth(own.renderer.drawWorkingRow(theme, stats, active, width, ""), width, "…")];
       },
       nextViewLabel: expanded => own.nextView(own.toolView(expanded)),
@@ -229,7 +239,7 @@ export default function (pi: ExtensionAPI) {
     rows.configure(config, presentations);
     ui = ctx.hasUI ? ctx.ui : undefined;
     working.halt();
-    working.bind(ui);
+    working.bind(ui && { ...ui, setWidget: (key, content) => setComposerWidget(pi.events, ctx, key, content) });
     expansionUi = ui;
     lastToolsExpanded = ui?.getToolsExpanded() ?? false;
     thinkingUI?.dispose();
@@ -251,6 +261,7 @@ export default function (pi: ExtensionAPI) {
     disposeUserShell = ctx.mode === "tui" && levelOf("bash") !== "native" ? mountUserShell(() => ui?.theme) : undefined;
     disposeSkills?.();
     disposeSkills = ctx.mode === "tui" && config.skillInvocations ? mountSkillInvocation(() => ui?.theme) : undefined;
+    pi.events.emit("transcript:renderers-changed", undefined);
     offToolViewInput?.();
     offToolViewInput = undefined;
     offFoldHoldInput?.();

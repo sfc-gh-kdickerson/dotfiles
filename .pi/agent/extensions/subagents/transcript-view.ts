@@ -25,26 +25,36 @@ export type TranscriptSource = {
   running(): boolean;
   subscribe(listener: (event: AgentSessionEvent) => void): () => void;
   toolDefinition(name: string): ToolDefinition | undefined;
+  /** Wall-clock start time for a tool that is still executing. */
+  toolStartedAt?(id: string): number | undefined;
   readonly cwd: string;
   readonly display: { outputPad: 0 | 1; hideThinking: boolean; codeBlockIndent: string };
 };
 
-export const sessionSource = (session: AgentSession): TranscriptSource => ({
-  messages: () => session.messages,
-  streaming: () => session.state.streamingMessage,
-  running: () => session.isStreaming,
-  subscribe: listener => session.subscribe(listener),
-  toolDefinition: name => session.getToolDefinition(name),
-  cwd: session.sessionManager.getCwd(),
-  get display() {
-    const settings = session.settingsManager;
-    return {
-      outputPad: settings.getOutputPad(),
-      hideThinking: settings.getHideThinkingBlock(),
-      codeBlockIndent: settings.getCodeBlockIndent(),
-    };
-  },
-});
+export const sessionSource = (session: AgentSession): TranscriptSource => {
+  const toolStarts = new Map<string, number>();
+  session.subscribe(event => {
+    if (event.type === "tool_execution_start") toolStarts.set(event.toolCallId, Date.now());
+    else if (event.type === "tool_execution_end") toolStarts.delete(event.toolCallId);
+  });
+  return {
+    messages: () => session.messages,
+    streaming: () => session.state.streamingMessage,
+    running: () => session.isStreaming,
+    subscribe: listener => session.subscribe(listener),
+    toolDefinition: name => session.getToolDefinition(name),
+    toolStartedAt: id => toolStarts.get(id),
+    cwd: session.sessionManager.getCwd(),
+    get display() {
+      const settings = session.settingsManager;
+      return {
+        outputPad: settings.getOutputPad(),
+        hideThinking: settings.getHideThinkingBlock(),
+        codeBlockIndent: settings.getCodeBlockIndent(),
+      };
+    },
+  };
+};
 
 const VIEW_ACTIONS: Readonly<Record<string, string>> = { collapsed: "collapse", expanded: "expand" };
 
@@ -63,7 +73,7 @@ const failure = (message: AssistantMessage) =>
 export const createTranscriptView = (
   source: TranscriptSource,
   tui: TUI,
-  options: { quiet?: QuietTranscript; theme: Theme; changed(): void },
+  options: { quiet?: QuietTranscript; theme: Theme; elapsedMs?(): number; changed(): void },
 ) => {
   const { quiet, theme } = options;
   const root = new Container();
@@ -101,7 +111,7 @@ export const createTranscriptView = (
     if (text) root.addChild(new UserMessageComponent(text, markdown, outputPad));
   };
 
-  quiet?.restore(source.messages());
+  quiet?.restore(source.messages(), { elapsedMs: options.elapsedMs, toolStartedAt: source.toolStartedAt });
   const resolved = new Set<string>();
   for (const message of source.messages()) {
     if (message.role === "user") user(message);

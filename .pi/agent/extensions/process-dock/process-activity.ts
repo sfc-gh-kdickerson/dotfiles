@@ -2,6 +2,7 @@
 import type { ExtensionAPI, ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { mixColors, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { dockActivity } from "../composer-layout/roles.ts";
+import { setComposerWidget } from "../composer-layout/api.ts";
 import { railBudget, RAIL_CELLS, renderRail } from "../lib/rail.ts";
 import { inline } from "../lib/text.ts";
 import { startTicker } from "../lib/tui.ts";
@@ -108,7 +109,7 @@ export function mountProcessActivity(
     render?.();
   });
   const offList = view.subscribe(sync);
-  ctx.ui.setWidget("processes", (tui, theme) => {
+  setComposerWidget(events, ctx, "processes", (tui, theme) => {
     render = () => tui.requestRender();
     return {
       [dockActivity]: true as const,
@@ -122,6 +123,6 @@ export function mountProcessActivity(
     offList();
     offOutput();
     stopTicker?.();
-    ctx.ui.setWidget("processes", undefined);
+    setComposerWidget(events, ctx, "processes", undefined);
   };
 }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { trimLine } from "../agent/extensions/trim-output.ts";
+import { trimLine } from "../agent/extensions/hyper-pi/trim.ts";
 
 const RESET = "\x1b[0m\x1b]8;;\x07";
 

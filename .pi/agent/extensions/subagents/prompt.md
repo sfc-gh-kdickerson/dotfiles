@@ -16,7 +16,7 @@ It waits for an answer when the supervisor is available. If it reports that the 
 
 ## Do the work yourself
 
-Prefer doing the work in this session over starting more subagents. Each extra subagent loses context, costs more, and is harder for your supervisor to follow. Start one only when the task explicitly asks for delegation, or when it splits into large, independent parts that clearly benefit from running in parallel. If you do, give the new subagent the full context, scope, and constraints it needs.
+Prefer doing the work in this session over starting more subagents. Each extra subagent loses context, costs more, and is harder for your supervisor to follow. Start one only when the task explicitly asks for delegation, or when it splits into large, independent parts that clearly benefit from running in parallel. If you do, give the new subagent the full context, scope, and constraints it needs. Runs default to background. Keep working or end your turn; child results arrive in this session after the current turn, and your run stays open until its children finish. Depth-2 subagents cannot delegate.
 
 ## Final response
 

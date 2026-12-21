@@ -2,10 +2,10 @@ import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { isKeyRelease, matchesKey, truncateToWidth, type TUI, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import { bindInspector, inspectorOverlay, openInspector, type InspectorBlock, type InspectorSnapshot } from "../lib/inspector.ts";
 import type { QuietTranscript } from "../quiet-transcript/api.ts";
-import { createTranscriptView, type TranscriptView } from "./transcript-view.ts";
+import { createTranscriptView, type TranscriptSource, type TranscriptView } from "./transcript-view.ts";
 import type { Definition } from "./definitions.ts";
 import { isLive, type Run } from "./registry.ts";
-import type { ChildSession } from "./run.ts";
+import type { ChildSession, RetainedChild } from "./run.ts";
 import { age } from "../lib/format.ts";
 import { readSaved, savedSource, type SavedRun } from "./saved.ts";
 import { usageSummary } from "./status.ts";
@@ -24,7 +24,7 @@ export const runStatus = (run: Run<ChildSession>) => {
 type RunSource = {
   /** Quiet tool rows for a transcript, when quiet-transcript is loaded. */
   quiet(): QuietTranscript | undefined;
-  snapshot(): readonly Run<ChildSession>[];
+  snapshot(): readonly Run<ChildSession, RetainedChild>[];
   subscribe(listener: () => void): () => void;
   /** The clock the run timestamps were recorded with. */
   now(): number;
@@ -33,7 +33,7 @@ type RunSource = {
 export const readRun = (
   source: RunSource,
   id: string,
-  transcript: (session: ChildSession) => Pick<TranscriptView, "render" | "invalidate" | "dispose">,
+  transcript: (source: TranscriptSource) => Pick<TranscriptView, "render" | "invalidate" | "dispose">,
 ): InspectorSnapshot => {
   const runs = source.snapshot();
   const run = runs.find(entry => entry.id === id);
@@ -48,7 +48,8 @@ export const readRun = (
     };
   const parent = runs.find(({ id }) => id === run.parentId);
   const activity = "activity" in run ? run.activity : undefined;
-  const view = "session" in run ? transcript(run.session) : undefined;
+  const transcriptSource = "session" in run ? run.session.transcript : "retained" in run ? run.retained?.transcript : undefined;
+  const view = transcriptSource ? transcript(transcriptSource) : undefined;
   const output: InspectorBlock[] = [];
   if (run.state === "waiting")
     output.push({
@@ -89,16 +90,24 @@ export const readRun = (
 
 /** Reads one run for an inspector, rendering its transcript with Pi's components once the run has a session. */
 const runReader = (source: RunSource, id: string, theme: Theme) => {
-  let view: { session: ChildSession; transcript: TranscriptView } | undefined;
+  let view: { source: TranscriptSource; transcript: TranscriptView } | undefined;
   return {
     now: source.now,
     read: (tui: TUI) =>
-      readRun(source, id, session => {
-        if (view?.session !== session) {
+      readRun(source, id, transcriptSource => {
+        if (view?.source !== transcriptSource) {
           view?.transcript.dispose();
           view = {
-            session,
-            transcript: createTranscriptView(session.transcript, tui, { quiet: source.quiet(), theme, changed: () => tui.requestRender() }),
+            source: transcriptSource,
+            transcript: createTranscriptView(transcriptSource, tui, {
+              quiet: source.quiet(),
+              theme,
+              elapsedMs() {
+                const run = source.snapshot().find(run => run.id === id);
+                return run ? (isLive(run) ? source.now() : run.stateSince) - run.startedAt : 0;
+              },
+              changed: () => tui.requestRender(),
+            }),
           };
         }
         return view.transcript;
