@@ -8,6 +8,7 @@
 - When explaining architecture, request paths, or multi-step flows, add a small Mermaid diagram. Skip it when a sentence or two covers it
 - When talking to people (chat replies, docs, Slack), refer to a PR by its title or a link, never a bare number
 - Describe only the end state in code, comments, commit messages, PR descriptions, and docs. When we revert or change something we introduced in this session, remove it cleanly: no comments, tests, PR bullets, or commits that mention the earlier version or justify its absence ("no special case needed", "no longer excludes X"). Reviewers never saw it. Squash our own churn on unmerged branches
+- Never run `rex kill`. Killing a block or session can take down the pane or session the agent itself is running in, which drops the conversation. To replace a demo or process started with `rex run`, launch a new block (optionally `--focus=false`) and let the user close the old one.
 
 # Code Preferences
 
