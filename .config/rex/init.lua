@@ -578,126 +578,17 @@ rex.action{
 }
 bind("e", "pick_view", { view = "agents" })
 
--- A site module can add bindings and decorate the session picker.
-local decorate_sessions
+-- A site module can add bindings of its own.
 local has_local, configure_local = pcall(require, "picker_local")
 if has_local then
-  decorate_sessions = configure_local(bind, on_session_host, picker_error, picker_view_keys)
+  configure_local(bind, on_session_host, picker_error, picker_view_keys)
 else
   bind("p", "client.tab.previous")
 end
 
--- Cmd+K stays Rex's own switcher, with its blocks and activity tabs.
---
--- prefix+o is an fzf popup instead. This action sends it nothing but the
--- session list; session_rows.lua turns that into rows on the session's host,
--- where reading every window, pane and process costs milliseconds.
-local session_picker_label = "rex-session-picker"
-
--- One call creates the popup: its size is fixed, and the rows script unzooms
--- the window from inside, where a call to this session costs nothing.
-local session_picker_bounds = { 0.09, 0.08, 0.82, 0.72 }
-
--- The session list arrives as "$1" and this client as "$2". Rows come from the
--- host, next to the data they describe, and the pick comes back to this client
--- through session_select.
-local session_picker_script = [[
-set -u
-PATH="$HOME/.local/bin:$HOME/.nix-profile/bin:/opt/homebrew/bin:/usr/local/bin:${PATH:-/usr/bin:/bin}"
-export PATH
-# A Mac keeps its CLI inside the server app bundle rather than on PATH.
-rex=$(command -v rex) || rex="$HOME/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex"
-export rex
-rows=$("$rex" --autostart=false do "$HOME/.config/rex/session_rows.lua" --args "$1") || { sleep 5; exit 1; }
-[ -n "$rows" ] || { echo "session_rows.lua returned no sessions"; sleep 5; exit 1; }
-pick=$(printf '%s\n' "$rows" | grep -v '^$' | fzf --ansi --delimiter='\t' --with-nth=4.. \
-  --layout=reverse --height=100% --border=none --no-scrollbar --cycle \
-  --input-border=bottom --input-label='  sessions  ' --input-label-pos=3 \
-  --prompt='❯ ' --ghost='switch to…' --pointer='▌' --marker='▌' \
-  --highlight-line --info=inline-right \
-  --preview='printf "%b\n" {3}; [ -n {2} ] && { awk -v n="${FZF_PREVIEW_COLUMNS:-50}" "BEGIN { printf \"\033[38;2;88;91;112m\"; while (n-- > 0) printf \"─\"; printf \"\033[0m\n\" }"; "$rex" --autostart=false capture -s {1} -b {2} --trim 2>/dev/null | tail -n 30; }' \
-  --preview-window='right,42%,border-left,<40(up,55%,border-bottom)' \
-  --preview-label='  session  ' --preview-label-pos=3 --bind='ctrl-/:toggle-preview' \
-  --footer='enter switch · ctrl-/ preview · esc close' --footer-border=top \
-  --color='fg:#a6adc8,fg+:#cdd6f4,bg:-1,bg+:#313244,hl:#cba6f7,hl+:#f5c2e7' \
-  --color='border:#45475a,label:#cba6f7,preview-border:#45475a,preview-label:#cba6f7' \
-  --color='input-border:#45475a,input-label:#cba6f7,footer:#6c7086,footer-border:#45475a' \
-  --color='pointer:#cba6f7,marker:#a6e3a1,prompt:#cba6f7,info:#585b70,gutter:-1') || exit 0
-id=$(printf '%s' "$pick" | cut -f1)
-[ -n "$id" ] || exit 0
-exec "$rex" --autostart=false -C "$2" do session_select session_id="$id"
-]]
-
--- The popup runs on the session's host, so the switch comes back as a client call.
-rex.action{
-  name = "session_select",
-  title = "Switch To Session",
-  args = { session_id = "string" },
-  run = function(ctx, args)
-    if not args.session_id or args.session_id == ctx.session_id then return end
-    local sessions, available = available_sessions(ctx)
-    remember_session(ctx)
-    remember_session(ctx, args.session_id)
-    go_to_session(ctx, sessions, available, args.session_id)
-  end,
-}
-
-rex.action{
-  name = "session_picker",
-  title = "Pick Session",
-  run = function(ctx)
-    local sessions = available_sessions(ctx)
-
-    -- Most recently visited first, so prefix+o then enter is prefix+l.
-    local rank, order = {}, {}
-    for index, id in ipairs(remember_session(ctx)) do rank[id] = index end
-    for _, session in ipairs(sessions) do
-      if session.session_id ~= ctx.session_id then order[#order + 1] = session end
-    end
-    table.sort(order, function(a, b)
-      local ra, rb = rank[a.session_id] or math.huge, rank[b.session_id] or math.huge
-      if ra ~= rb then return ra < rb end
-      return (a.label or "") < (b.label or "")
-    end)
-    for _, session in ipairs(sessions) do
-      if session.session_id == ctx.session_id then order[#order + 1] = session end
-    end
-
-    -- A site module names the sessions on other hosts, which the rows script,
-    -- running on this one, cannot see.
-    local items = {}
-    for index, session in ipairs(order) do
-      items[index] = { id = session.session_id, title = session.label or session.session_id }
-    end
-    if decorate_sessions then decorate_sessions(order, items) end
-
-    local payload = { current = ctx.session_id, sessions = {} }
-    for index, session in ipairs(order) do
-      local foreign = session.server ~= ctx.server
-      payload.sessions[index] = {
-        id = session.session_id,
-        label = session.label or session.session_id,
-        subtitle = foreign and (items[index].subtitle or session.server or "elsewhere") or nil,
-      }
-    end
-
-    assert(rex.session.new_layer{
-      bounds = session_picker_bounds,
-      focus = true,
-      layout = { block = {
-        flavor = "com.superlogical.terminal.shell",
-        label = session_picker_label,
-        options = {
-          command = { "/bin/sh", "-c", session_picker_script, session_picker_label,
-            rex.json.encode(payload), ctx.client_id or "" },
-          shell = "none",
-          exit = { on_completion = true },
-        },
-      } },
-    })
-  end,
-}
-bind("o", "session_picker")
+-- Rex's own switcher, on Cmd+K and prefix+o both, is the fastest way across
+-- hosts: no block to spawn, and it knows which machine a session is on.
+bind("o", "change_session")
 -- Use the fzf popup when a preview is wanted.
 bind("shift+e", "picker_popup", { view = "agents" })
 

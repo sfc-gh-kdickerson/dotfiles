@@ -75,15 +75,10 @@ Use `j` / `k` to preview files, `Ctrl+D` / `Ctrl+U` to scroll the diff, and
 Press `s` in the list to stage or unstage one file, or `g?` for shortcuts.
 The popup skips language servers and project startup files.
 **prefix+e** uses Rex's native picker and reads Cursor agents from the focused
-session's host. **prefix+o** opens an fzf popup of every session, most recently
-visited first, each row showing what its focused pane runs and where, with a
-preview of that session's windows and its live screen. An action in the client
-would read those windows, panes and processes over the network, so it sends only
-the session list and `session_rows.lua` renders the rows inside the popup, on
-the session's own host, where the same reads are local and take milliseconds.
-That script also unzooms the window, so opening the picker is one call from the
-client, and fzf picks the stacked layout whenever the preview would be too
-narrow to sit beside the list. **Cmd+K** remains Rex's own switcher. **prefix+Shift+e** uses the same plugins as tmux-picker in an
+session's host. **prefix+o** and **Cmd+K** both open Rex's own
+switcher, with its filter field, host grouping, activity column and blocks and
+activity tabs. It needs no block of its own and knows which machine a session is
+on, so it beats anything this config can spawn. **prefix+Shift+e** uses the same plugins as tmux-picker in an
 fzf popup on the focused session's host. In that Agents view, C-s sends a message
 to the selected agent without leaving. Picking an agent or pressing Esc closes
 the popup.
