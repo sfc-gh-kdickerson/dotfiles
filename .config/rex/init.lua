@@ -588,26 +588,252 @@ else
 end
 
 -- Cmd+K stays Rex's own switcher, with its blocks and activity tabs.
+--
+-- prefix+o is an fzf popup instead. Every row, including its preview text, is
+-- rendered here and passed to fzf as one argument, so the popup's only work is
+-- drawing: no shell profile, no Lua runtime, and no data call inside it.
+local session_picker_label = "rex-session-picker"
+local session_picker_preview_cols = 56
+local hue = {
+  text = "\27[38;2;205;214;244m", dim = "\27[38;2;108;112;134m", faint = "\27[38;2;88;91;112m",
+  mauve = "\27[38;2;203;166;247m", green = "\27[38;2;166;227;161m", yellow = "\27[38;2;249;226;175m",
+  teal = "\27[38;2;148;226;213m", peach = "\27[38;2;250;179;135m", bold = "\27[1m", off = "\27[0m",
+}
+
+local function tilde(path)
+  local home = os.getenv("HOME")
+  if path and home and path:sub(1, #home) == home then return "~" .. path:sub(#home + 1) end
+  return path
+end
+
+-- A row shows a path's last two segments; the preview carries the whole thing.
+local function short_path(path)
+  path = tilde(path)
+  if not path then return nil end
+  local parts = {}
+  for part in path:gmatch("[^/]+") do parts[#parts + 1] = part end
+  if #parts < 3 then return path end
+  return "…/" .. parts[#parts - 1] .. "/" .. parts[#parts]
+end
+
+-- One snapshot of the active host: windows, panes, and what each pane runs.
+-- About twelve milliseconds for a dozen sessions, all in this process.
+local function session_details()
+  local detail = {}
+  local all = rex.call("session.attach_all", { event_scope = "session" })
+  for _, s in ipairs(all and all.sessions or {}) do
+    local view = rex.call("session.view", { session_id = s.session_id })
+    if view then
+      local info = { windows = {}, panes = 0 }
+      for index, w in ipairs(view.windows or {}) do
+        local window = { index = index, label = w.label, panes = {} }
+        for _, layer in ipairs(w.layers or {}) do
+          for _, b in ipairs(layer.blocks or {}) do
+            -- A popup this file opens carries a "rex-" label and is not a pane.
+            if layer.kind == "tiled" and not (b.label or ""):find("^rex%-") then
+              local pane = { block_id = b.block_id, focused = b.block_id == w.focused_block_id }
+              if b.creator_name == "com.superlogical.terminal" then
+                local p = rex.call("com.superlogical.terminal.process",
+                  { session_id = s.session_id, block_id = b.block_id })
+                local fg, child = (p or {}).foreground or {}, (p or {}).child or {}
+                pane.cwd = fg.cwd or child.cwd
+                local argv0 = ((fg.argv0 or ""):match("([^/]+)$") or ""):gsub("^%-", "")
+                pane.command = argv0 ~= "" and argv0 or fg.name or child.name
+              end
+              info.panes = info.panes + 1
+              window.panes[#window.panes + 1] = pane
+              if pane.focused and w.window_id == view.active_window_id then info.focused = pane end
+            end
+          end
+        end
+        if #window.panes > 0 then info.windows[#info.windows + 1] = window end
+      end
+      if not info.focused then
+        local first = info.windows[1]
+        info.focused = first and first.panes[1]
+      end
+      detail[s.session_id] = info
+    end
+  end
+  return detail
+end
+
+-- One tab-separated line per session: the session, the pane whose screen the
+-- preview captures, the preview body with its newlines escaped, then the row.
+local function session_picker_rows(ctx, detail, order)
+  local label_cols = 12
+  for _, session in ipairs(order) do
+    label_cols = math.max(label_cols, math.min(#(session.label or ""), 28))
+  end
+  local lines, row_cols = {}, 0
+  for _, session in ipairs(order) do
+    local info = detail[session.session_id] or {}
+    local focused = info.focused or {}
+    local current = session.session_id == ctx.session_id
+    local live = #(info.windows or {}) > 0
+    local tail = session.subtitle
+      or (session.server ~= ctx.server and session.server)
+      or short_path(focused.cwd)
+      or ""
+    local row = string.format("%s●%s %s%-" .. label_cols .. "s%s  %s%-7s%s %s%s%s",
+      current and hue.yellow or (live and hue.green or hue.faint), hue.off,
+      current and hue.bold .. hue.text or hue.text, session.label or session.session_id, hue.off,
+      hue.teal, focused.command or "", hue.off,
+      hue.faint, tail, hue.off)
+    row_cols = math.max(row_cols, 4 + label_cols + 9 + #tail)
+
+    local head = hue.bold .. hue.mauve .. (session.label or "session") .. hue.off
+    if current then head = head .. hue.dim .. "  current" .. hue.off end
+    local body = { head, "" }
+    for _, window in ipairs(info.windows or {}) do
+      body[#body + 1] = string.format("%s%d%s %s%s%s", hue.teal, window.index, hue.off,
+        hue.text, window.label or ("window " .. window.index), hue.off)
+      for _, pane in ipairs(window.panes) do
+        body[#body + 1] = string.format("  %s%s%s %s%-8s%s %s%s%s",
+          pane.focused and hue.peach or hue.faint, pane.focused and "▌" or "│", hue.off,
+          hue.text, pane.command or "", hue.off, hue.faint, tilde(pane.cwd or ""), hue.off)
+      end
+    end
+    if not live then body[#body + 1] = hue.dim .. "no panes on this host" .. hue.off end
+    if focused.block_id then
+      body[#body + 1] = ""
+      body[#body + 1] = hue.faint .. string.rep("─", session_picker_preview_cols - 4) .. hue.off
+    end
+
+    -- printf %b in the preview command turns these back into control bytes.
+    local preview = table.concat(body, "\\n"):gsub("\t", " "):gsub("\27", "\\033")
+    lines[#lines + 1] = table.concat({ session.session_id, focused.block_id or "", preview, row }, "\t")
+  end
+  return table.concat(lines, "\n"), row_cols
+end
+
+-- The popup hugs its content, so it never floats in a half empty panel.
+local function popup_bounds(ctx, view, rows, cols)
+  local function rect_of(node, block_id)
+    if not node then return nil end
+    if node.block_id == block_id then return node.rect end
+    local split = node.split
+    return split and (rect_of(split.before, block_id) or rect_of(split.after, block_id))
+  end
+
+  local window_cols, window_rows = 120, 36
+  for _, w in ipairs(view.windows) do
+    if w.window_id == view.active_window_id and w.focused_block_id then
+      local size = rex.call("com.superlogical.terminal.size",
+        { session_id = ctx.session_id, block_id = w.focused_block_id })
+      local rect
+      for _, layer in ipairs(w.layers or {}) do
+        if layer.kind == "tiled" then rect = rect_of(layer.layout, w.focused_block_id) end
+      end
+      if size and rect then
+        window_cols = size.columns / math.max(rect[3], 0.05)
+        window_rows = size.rows / math.max(rect[4], 0.05)
+      end
+    end
+  end
+
+  local width = math.min(0.94, math.max(0.5, cols / window_cols))
+  local height = math.min(0.86, math.max(0.3, rows / window_rows))
+  return { (1 - width) / 2, (1 - height) / 3, width, height }
+end
+
+-- Rows arrive as "$1". The pick returns to this client through session_select.
+local session_picker_script = [[
+set -u
+PATH="$HOME/.local/bin:$HOME/.nix-profile/bin:/opt/homebrew/bin:/usr/local/bin:${PATH:-/usr/bin:/bin}"
+export PATH
+# A Mac keeps its CLI inside the server app bundle rather than on PATH.
+rex=$(command -v rex) || rex="$HOME/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex"
+export rex
+pick=$(printf '%s\n' "$1" | fzf --ansi --delimiter='\t' --with-nth=4.. \
+  --layout=reverse --height=100% --border=none --no-scrollbar --cycle \
+  --input-border=bottom --input-label='  sessions  ' --input-label-pos=3 \
+  --prompt='❯ ' --ghost='switch to…' --pointer='▌' --marker='▌' \
+  --highlight-line --info=inline-right \
+  --preview='printf "%b\n" {3}; "$rex" --autostart=false capture -s {1} -b {2} --trim 2>/dev/null | tail -n 30' \
+  --preview-window="right,$2,border-left,<110(up,55%,border-bottom)" \
+  --preview-label='  session  ' --preview-label-pos=3 --bind='ctrl-/:toggle-preview' \
+  --footer='enter switch · ctrl-/ preview · esc close' --footer-border=top \
+  --color='fg:#a6adc8,fg+:#cdd6f4,bg:-1,bg+:#313244,hl:#cba6f7,hl+:#f5c2e7' \
+  --color='border:#45475a,label:#cba6f7,preview-border:#45475a,preview-label:#cba6f7' \
+  --color='input-border:#45475a,input-label:#cba6f7,footer:#6c7086,footer-border:#45475a' \
+  --color='pointer:#cba6f7,marker:#a6e3a1,prompt:#cba6f7,info:#585b70,gutter:-1') || exit 0
+id=$(printf '%s' "$pick" | cut -f1)
+[ -n "$id" ] || exit 0
+exec "$rex" --autostart=false -C "$3" do session_select session_id="$id"
+]]
+
+-- The popup runs on the session's host, so the switch comes back as a client call.
+rex.action{
+  name = "session_select",
+  title = "Switch To Session",
+  args = { session_id = "string" },
+  run = function(ctx, args)
+    if not args.session_id or args.session_id == ctx.session_id then return end
+    local sessions, available = available_sessions(ctx)
+    remember_session(ctx)
+    remember_session(ctx, args.session_id)
+    go_to_session(ctx, sessions, available, args.session_id)
+  end,
+}
+
 rex.action{
   name = "session_picker",
   title = "Pick Session",
   run = function(ctx)
-    local sessions, available = available_sessions(ctx)
-    local items = {}
+    local sessions = available_sessions(ctx)
+    local detail = session_details()
+
+    -- Most recently visited first, so prefix+o then enter is prefix+l.
+    local rank, order = {}, {}
+    for index, id in ipairs(remember_session(ctx)) do rank[id] = index end
     for _, session in ipairs(sessions) do
-      items[#items + 1] = {
-        id = session.session_id,
-        title = session.label or session.session_id,
-        icon = "terminal",
-        detail = session.session_id == ctx.session_id and "current" or (session.server or "this Mac"),
-      }
+      if session.session_id ~= ctx.session_id then order[#order + 1] = session end
     end
-    if decorate_sessions then decorate_sessions(sessions, items) end
-    local answer = rex.ui.pick{ title = "Sessions", items = items }
-    if type(answer) ~= "string" or answer == ctx.session_id then return end
-    remember_session(ctx)
-    remember_session(ctx, answer)
-    go_to_session(ctx, sessions, available, answer)
+    table.sort(order, function(a, b)
+      local ra, rb = rank[a.session_id] or math.huge, rank[b.session_id] or math.huge
+      if ra ~= rb then return ra < rb end
+      return (a.label or "") < (b.label or "")
+    end)
+    for _, session in ipairs(sessions) do
+      if session.session_id == ctx.session_id then order[#order + 1] = session end
+    end
+
+    -- A site module names the sessions on other hosts, which have no detail.
+    if decorate_sessions then
+      local items = {}
+      for index, session in ipairs(order) do
+        items[index] = { id = session.session_id, title = session.label or session.session_id }
+      end
+      decorate_sessions(order, items)
+      for index, session in ipairs(order) do
+        if not detail[session.session_id] then session.subtitle = items[index].subtitle end
+      end
+    end
+
+    local rows, row_cols = session_picker_rows(ctx, detail, order)
+    local view = assert(rex.session.view{})
+    for _, window in ipairs(view.windows) do
+      if window.window_id == view.active_window_id and window.zoomed_block_id then
+        assert(rex.session.zoom_block{ block_id = window.zoomed_block_id, zoom = false })
+      end
+    end
+    assert(rex.session.new_layer{
+      window_id = view.active_window_id,
+      bounds = popup_bounds(ctx, view, math.max(#order + 5, 18),
+        row_cols + session_picker_preview_cols + 4),
+      focus = true,
+      layout = { block = {
+        flavor = "com.superlogical.terminal.shell",
+        label = session_picker_label,
+        options = {
+          command = { "/bin/sh", "-c", session_picker_script, session_picker_label, rows,
+            tostring(session_picker_preview_cols), ctx.client_id or "" },
+          shell = "none",
+          exit = { on_completion = true },
+        },
+      } },
+    })
   end,
 }
 bind("o", "session_picker")
