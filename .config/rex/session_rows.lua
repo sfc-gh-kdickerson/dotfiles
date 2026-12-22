@@ -7,11 +7,13 @@
 --
 -- rex do session_rows.lua --args '{"current":"session:…","sessions":[…]}'
 --
+-- The preview's rule between a session's tree and its live screen is drawn by
+-- the preview command, which knows how wide the preview window ended up.
+--
 -- Each line is "session id \t preview block \t preview body \t row": fzf shows
 -- the row, captures the block, and prints the whole line back to the picker.
 
 local args = rex.args or {}
-local preview_cols = tonumber(args.preview_cols) or 56
 
 local hue = {
   text = "\27[38;2;205;214;244m", dim = "\27[38;2;108;112;134m", faint = "\27[38;2;88;91;112m",
@@ -35,9 +37,10 @@ local function short_path(path)
   return "…/" .. parts[#parts - 1] .. "/" .. parts[#parts]
 end
 
--- One snapshot of this host: windows, panes, and what each pane runs.
+-- One snapshot of this host: windows, panes, and what each pane runs. The view
+-- of the session the popup is in comes back too, for the zoom below.
 local function session_details()
-  local detail = {}
+  local detail, own = {}, nil
   local all = rex.call("session.attach_all", { event_scope = "session" })
   for _, s in ipairs(all and all.sessions or {}) do
     local view = rex.call("session.view", { session_id = s.session_id })
@@ -71,13 +74,27 @@ local function session_details()
         info.focused = first and first.panes[1]
       end
       detail[s.session_id] = info
+      if s.session_id == rex.session_id then own = view end
     end
   end
-  return detail
+  return detail, own
+end
+
+-- A zoomed pane fills its window, so the popup would float over one pane's
+-- worth of it. The client used to unzoom before opening the popup, a round
+-- trip away; from in here the same call is local.
+local function unzoom(view)
+  for _, w in ipairs(view and view.windows or {}) do
+    if w.window_id == view.active_window_id and w.zoomed_block_id then
+      rex.call("session.zoom_block",
+        { session_id = rex.session_id, block_id = w.zoomed_block_id, zoom = false })
+    end
+  end
 end
 
 local sessions = args.sessions or {}
-local detail = session_details()
+local detail, own_view = session_details()
+unzoom(own_view)
 
 local label_cols = 12
 for _, session in ipairs(sessions) do
@@ -108,10 +125,6 @@ for _, session in ipairs(sessions) do
         end
       end
       if not live then body[#body + 1] = hue.dim .. "no panes on this host" .. hue.off end
-      if focused.block_id then
-        body[#body + 1] = ""
-        body[#body + 1] = hue.faint .. string.rep("─", preview_cols - 4) .. hue.off
-      end
       -- printf %b in the preview command turns these back into control bytes.
       return table.concat(body, "\\n"):gsub("\t", " "):gsub("\27", "\\033")
     end)(),

@@ -593,40 +593,14 @@ end
 -- session list; session_rows.lua turns that into rows on the session's host,
 -- where reading every window, pane and process costs milliseconds.
 local session_picker_label = "rex-session-picker"
-local session_picker_preview_cols = 56
 
--- The popup hugs its content, so it never floats in a half empty panel.
-local function popup_bounds(ctx, view, rows, cols)
-  local function rect_of(node, block_id)
-    if not node then return nil end
-    if node.block_id == block_id then return node.rect end
-    local split = node.split
-    return split and (rect_of(split.before, block_id) or rect_of(split.after, block_id))
-  end
+-- One call creates the popup: its size is fixed, and the rows script unzooms
+-- the window from inside, where a call to this session costs nothing.
+local session_picker_bounds = { 0.09, 0.08, 0.82, 0.72 }
 
-  local window_cols, window_rows = 120, 36
-  for _, w in ipairs(view.windows) do
-    if w.window_id == view.active_window_id and w.focused_block_id then
-      local size = rex.call("com.superlogical.terminal.size",
-        { session_id = ctx.session_id, block_id = w.focused_block_id })
-      local rect
-      for _, layer in ipairs(w.layers or {}) do
-        if layer.kind == "tiled" then rect = rect_of(layer.layout, w.focused_block_id) end
-      end
-      if size and rect then
-        window_cols = size.columns / math.max(rect[3], 0.05)
-        window_rows = size.rows / math.max(rect[4], 0.05)
-      end
-    end
-  end
-
-  local width = math.min(0.94, math.max(0.5, cols / window_cols))
-  local height = math.min(0.86, math.max(0.3, rows / window_rows))
-  return { (1 - width) / 2, (1 - height) / 3, width, height }
-end
-
--- The session list arrives as "$1". Rows come from the host, next to the data
--- they describe, and the pick returns to this client through session_select.
+-- The session list arrives as "$1" and this client as "$2". Rows come from the
+-- host, next to the data they describe, and the pick comes back to this client
+-- through session_select.
 local session_picker_script = [[
 set -u
 PATH="$HOME/.local/bin:$HOME/.nix-profile/bin:/opt/homebrew/bin:/usr/local/bin:${PATH:-/usr/bin:/bin}"
@@ -634,14 +608,6 @@ export PATH
 # A Mac keeps its CLI inside the server app bundle rather than on PATH.
 rex=$(command -v rex) || rex="$HOME/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex"
 export rex
-# fzf's own size conditions measure the preview rather than the window, so a
-# narrow popup picks the stacked layout from the width the terminal reports.
-cols=$(stty size 2>/dev/null | cut -d" " -f2)
-if [ "${cols:-120}" -ge 110 ]; then
-  preview_window="right,$2,border-left"
-else
-  preview_window="up,55%,border-bottom"
-fi
 rows=$("$rex" --autostart=false do "$HOME/.config/rex/session_rows.lua" --args "$1") || { sleep 5; exit 1; }
 [ -n "$rows" ] || { echo "session_rows.lua returned no sessions"; sleep 5; exit 1; }
 pick=$(printf '%s\n' "$rows" | grep -v '^$' | fzf --ansi --delimiter='\t' --with-nth=4.. \
@@ -649,8 +615,8 @@ pick=$(printf '%s\n' "$rows" | grep -v '^$' | fzf --ansi --delimiter='\t' --with
   --input-border=bottom --input-label='  sessions  ' --input-label-pos=3 \
   --prompt='❯ ' --ghost='switch to…' --pointer='▌' --marker='▌' \
   --highlight-line --info=inline-right \
-  --preview='printf "%b\n" {3}; "$rex" --autostart=false capture -s {1} -b {2} --trim 2>/dev/null | tail -n 30' \
-  --preview-window="$preview_window" \
+  --preview='printf "%b\n" {3}; [ -n {2} ] && { awk -v n="${FZF_PREVIEW_COLUMNS:-50}" "BEGIN { printf \"\033[38;2;88;91;112m\"; while (n-- > 0) printf \"─\"; printf \"\033[0m\n\" }"; "$rex" --autostart=false capture -s {1} -b {2} --trim 2>/dev/null | tail -n 30; }' \
+  --preview-window='right,42%,border-left,<40(up,55%,border-bottom)' \
   --preview-label='  session  ' --preview-label-pos=3 --bind='ctrl-/:toggle-preview' \
   --footer='enter switch · ctrl-/ preview · esc close' --footer-border=top \
   --color='fg:#a6adc8,fg+:#cdd6f4,bg:-1,bg+:#313244,hl:#cba6f7,hl+:#f5c2e7' \
@@ -659,7 +625,7 @@ pick=$(printf '%s\n' "$rows" | grep -v '^$' | fzf --ansi --delimiter='\t' --with
   --color='pointer:#cba6f7,marker:#a6e3a1,prompt:#cba6f7,info:#585b70,gutter:-1') || exit 0
 id=$(printf '%s' "$pick" | cut -f1)
 [ -n "$id" ] || exit 0
-exec "$rex" --autostart=false -C "$3" do session_select session_id="$id"
+exec "$rex" --autostart=false -C "$2" do session_select session_id="$id"
 ]]
 
 -- The popup runs on the session's host, so the switch comes back as a client call.
@@ -705,9 +671,7 @@ rex.action{
     end
     if decorate_sessions then decorate_sessions(order, items) end
 
-    local label_cols = 12
-    local payload = { current = ctx.session_id, preview_cols = session_picker_preview_cols,
-      sessions = {} }
+    local payload = { current = ctx.session_id, sessions = {} }
     for index, session in ipairs(order) do
       local foreign = session.server ~= ctx.server
       payload.sessions[index] = {
@@ -715,27 +679,17 @@ rex.action{
         label = session.label or session.session_id,
         subtitle = foreign and (items[index].subtitle or session.server or "elsewhere") or nil,
       }
-      label_cols = math.max(label_cols, math.min(#payload.sessions[index].label, 28))
     end
 
-    local view = assert(rex.session.view{})
-    for _, window in ipairs(view.windows) do
-      if window.window_id == view.active_window_id and window.zoomed_block_id then
-        assert(rex.session.zoom_block{ block_id = window.zoomed_block_id, zoom = false })
-      end
-    end
     assert(rex.session.new_layer{
-      window_id = view.active_window_id,
-      bounds = popup_bounds(ctx, view, math.max(#order + 5, 18),
-        label_cols + 48 + session_picker_preview_cols),
+      bounds = session_picker_bounds,
       focus = true,
       layout = { block = {
         flavor = "com.superlogical.terminal.shell",
         label = session_picker_label,
         options = {
           command = { "/bin/sh", "-c", session_picker_script, session_picker_label,
-            rex.json.encode(payload), tostring(session_picker_preview_cols),
-            ctx.client_id or "" },
+            rex.json.encode(payload), ctx.client_id or "" },
           shell = "none",
           exit = { on_completion = true },
         },

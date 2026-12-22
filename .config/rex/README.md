@@ -80,7 +80,10 @@ visited first, each row showing what its focused pane runs and where, with a
 preview of that session's windows and its live screen. An action in the client
 would read those windows, panes and processes over the network, so it sends only
 the session list and `session_rows.lua` renders the rows inside the popup, on
-the session's own host, where the same reads are local and take milliseconds. **Cmd+K** remains Rex's own switcher. **prefix+Shift+e** uses the same plugins as tmux-picker in an
+the session's own host, where the same reads are local and take milliseconds.
+That script also unzooms the window, so opening the picker is one call from the
+client, and fzf picks the stacked layout whenever the preview would be too
+narrow to sit beside the list. **Cmd+K** remains Rex's own switcher. **prefix+Shift+e** uses the same plugins as tmux-picker in an
 fzf popup on the focused session's host. In that Agents view, C-s sends a message
 to the selected agent without leaving. Picking an agent or pressing Esc closes
 the popup.
