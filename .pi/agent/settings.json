@@ -32,7 +32,7 @@
     "showImages": false,
     "imageWidthCells": 60
   },
-  "hideThinkingBlock": true,
+  "hideThinkingBlock": false,
   "tuiMode": "regular",
   "quietStartup": true,
   "startup": {

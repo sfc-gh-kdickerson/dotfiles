@@ -1,5 +1,6 @@
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { fetch as directFetch } from "undici";
 import {
   createAgentSession,
   createCodemodeExtension,
@@ -7,6 +8,7 @@ import {
   createToolSearchExtension,
   DefaultResourceLoader,
   estimateTokens,
+  ModelRuntime,
   ProjectTrustStore,
   SessionManager,
   SettingsManager,
@@ -391,9 +393,15 @@ export const createChild = async (
   request.signal.throwIfAborted();
   const error = resources.getExtensions().errors[0];
   if (error) throw new Error(`${error.path}: ${error.error}`);
+  const modelRuntime = await ModelRuntime.create({ authPath: join(piAgentDir, "auth.json"), modelsPath: join(piAgentDir, "models.json") });
+  // Direct fetch plus SSE keeps child requests independent of the parent's global transport hooks.
+  const stream = modelRuntime.streamSimple.bind(modelRuntime);
+  modelRuntime.streamSimple = (model, context, options) =>
+    stream(model, context, { ...options, fetch: directFetch as unknown as typeof globalThis.fetch, transport: "sse" });
   const { session } = await createAgentSession({
     cwd,
     agentDir: piAgentDir,
+    modelRuntime,
     settingsManager: settings,
     resourceLoader: resources,
     sessionManager:
